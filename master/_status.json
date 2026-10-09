@@ -173,5 +173,20 @@
         "max": "2026-09-29"
       }
     }
+  },
+  "SMR": {
+    "version": "2026-10-09T18:20:17.912986",
+    "rows": 593975,
+    "min_date": "2026-10-08",
+    "max_date": "2026-10-08",
+    "last_upload": "09 Oct 2026 06:20 PM",
+    "uploaded_by": "historical load",
+    "parts": {
+      "current": {
+        "rows": 593975,
+        "min": "2026-10-08",
+        "max": "2026-10-08"
+      }
+    }
   }
 }
