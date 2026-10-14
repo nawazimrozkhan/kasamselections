@@ -180,17 +180,17 @@
     }
   },
   "SMR": {
-    "version": "2026-10-09T18:43:10.895513",
-    "rows": 593975,
-    "min_date": "2026-10-08",
-    "max_date": "2026-10-08",
-    "last_upload": "09 Oct 2026 06:43 PM",
-    "uploaded_by": "historical load",
+    "version": "2026-10-14T13:42:31.744775",
+    "rows": 586782,
+    "min_date": "2026-10-14",
+    "max_date": "2026-10-14",
+    "last_upload": "14 Oct 2026 01:42 PM",
+    "uploaded_by": "phanith",
     "parts": {
       "current": {
-        "rows": 593975,
-        "min": "2026-10-08",
-        "max": "2026-10-08"
+        "rows": 586782,
+        "min": "2026-10-14",
+        "max": "2026-10-14"
       }
     }
   }
