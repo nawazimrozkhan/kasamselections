@@ -48,6 +48,10 @@ R(f"""<div class="appbar">
 <div style="color:#7d8a92">{('DATA AS OF ' + as_of.strftime('%d-%b-%Y').upper()) if as_of is not None else 'NO DATA YET'}</div>
 </div>""")
 
+for _problem in da.problems():
+    st.error(f"Could not open data — {_problem}. If the barcode-level files were loaded before the party column "
+             "was added, re-run convert_historical.py (or re-upload the files).")
+
 pages = visible_pages()
 with st.sidebar:
     R(f'<div style="padding:2px 0 12px"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">'

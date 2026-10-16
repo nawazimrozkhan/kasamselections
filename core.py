@@ -1,24 +1,34 @@
 """
-core.py — pure pandas logic (no Streamlit): store-name cleanup, period math
-(Daily / WTD / MTD / YTD / festival), filters, rankings, category breakdowns.
-Every page is built from these, so Purchase / Dispatch / Sale behave the same.
+core.py — pure pandas logic (no Streamlit): exact store names across reports, period math
+(Daily / WTD / MTD / YTD / festival / custom range), filters, rankings, breakdowns, and the
+conversion of analysis tables into page-ready frames.
+Every page is built from these, so Purchase / Dispatch / Sale / Stock behave the same.
 """
 import re
 
+import numpy as np
 import pandas as pd
 
 import config
 
 PERIODS = ["DAILY", "WTD", "MTD", "YTD"]
 CATEGORY_COLS = ["DIVISION", "SECTION", "DEPARTMENT"]
+NON_STORE = {"UNSPECIFIED", "EXCESS"}
 
 _ENTITY_RE = re.compile(config.ENTITY_PATTERN, re.I)
 _WH_RE = re.compile(config.WAREHOUSE_REGEX, re.I)
+_ENTITY_CODE_RE = re.compile(r"^(%s)[\s\-_/]+(.+)$" % "|".join(map(re.escape, config.DCO_ENTITY_CODES)))
 
 
-# ── store names ───────────────────────────────────────────────────────────────
-def normalise_store(name) -> str:
-    """'MAANGALYA SHOPPING MALL PVT LTD-KHAMMAM' -> 'KHAMMAM'; spelling aliases applied."""
+# ── store names: EXACT names are shown; a loose key only matches spellings across reports ──
+def store_key(name) -> str:
+    """Spelling-insensitive identity: 'KASAM PULLAIAH BOMBAY CLOTH STORE.' == '...STORE/'.
+    The legal entity stays in the key, so the three Hanamkonda stores remain three stores."""
+    return re.sub(r"[^A-Z0-9]", "", str(name).upper())
+
+
+def short_name(name) -> str:
+    """'MAANGALYA SHOPPING MALL PVT LTD-KHAMMAM' -> 'KHAMMAM' (used only for matching / HO detection)."""
     s = re.sub(r"\s+", " ", str(name).strip().upper())
     m = _ENTITY_RE.match(s)
     if m:
@@ -27,38 +37,78 @@ def normalise_store(name) -> str:
     return config.STORE_ALIAS.get(s, s)
 
 
-_ENTITY_CODE_RE = re.compile(r"^(?:%s)[\s\-_/]+(.+)$" % "|".join(map(re.escape, config.DCO_ENTITY_CODES)))
+def is_warehouse(name) -> bool:
+    """HO / warehouse / non-store buckets (exact or short name)."""
+    return bool(_WH_RE.search(short_name(name)))
 
 
+def build_registry(*sources) -> dict:
+    """Canonical exact spelling per store, first source wins (pass DSR, then SMR, then GRC):
+    {"exact": {key: canonical name}, "tails": {short name: [canonical names]}}."""
+    exact = {}
+    for src in sources:
+        if src is None:
+            continue
+        vc = pd.Series(list(src)).dropna().astype(str).str.strip().value_counts()
+        for name in vc.index:                                   # most frequent spelling first
+            if name:
+                exact.setdefault(store_key(name), name)
+    tails = {}
+    for name in exact.values():
+        if not is_warehouse(name):
+            tails.setdefault(short_name(name), []).append(name)
+    return {"exact": exact, "tails": tails}
+
+
+def canon(name, reg) -> str:
+    n = str(name).strip()
+    return reg["exact"].get(store_key(n), n) if reg else n
+
+
+def canon_col(series: pd.Series, reg) -> pd.Series:
+    mp = {u: canon(u, reg) for u in series.dropna().unique()}
+    return series.map(mp).astype("category")
+
+
+# ── dispatch destination (typed by hand in DCO Remarks) ──────────────────────
 def clean_remark(text) -> str:
-    """Strip the junk people type into Remarks: scan codes (AA7884228), stray symbols,
-    trailing digits, the entity prefix (MSM-/KF-/ONE- …). Returns an upper-case candidate."""
+    """Strip junk people type into Remarks: scan codes (AA7884228), symbols, trailing digits and the
+    entity prefix (MSM-/KF-/ONE- …). Returns an upper-case candidate."""
     s = str(text).upper().replace("\n", " ").replace("\r", " ")
-    s = re.sub(r"!.*$", "", s)                                  # "NAGAR!NL!…" garbage tail
-    s = re.sub(r"[^A-Z0-9 &/()._-]", "", s)                     # non-ascii / symbols
-    s = re.sub(r"AA\d{4,}", " ", s)                            # glued scan codes
-    s = re.sub(r"\b[A-Z]\d{4}\b", " ", s)                      # C0283
+    s = re.sub(r"!.*$", "", s)
+    s = re.sub(r"[^A-Z0-9 &/()._-]", "", s)
+    s = re.sub(r"AA\d{4,}", " ", s)
+    s = re.sub(r"\b[A-Z]\d{4}\b", " ", s)
     s = re.sub(r"\s+", " ", s).strip(" ./-_")
     m = _ENTITY_CODE_RE.match(s)
     if m:
-        s = m.group(1).strip(" ./-_")
-    s = re.sub(r"(?<=[A-Z])\d+$", "", s).strip(" ./-_")         # "NAGAR71" -> "NAGAR" (keeps "KPSM01" alias path below)
-    s = re.sub(r"\s+[A-Z]$", "", s)                              # stray trailing letter ("KODAD S")
+        s = m.group(2).strip(" ./-_")
+    s = re.sub(r"(?<=[A-Z])\d+$", "", s).strip(" ./-_")
+    s = re.sub(r"\s+[A-Z]$", "", s)
     return re.sub(r"\s+", " ", s)
 
 
-def resolve_remark(text, known=None, _fuzzy_cache=None) -> str:
-    """Remark -> destination store name (or UNSPECIFIED / EXCESS / EXHIBITION …)."""
+def remark_entity_code(text):
+    s = re.sub(r"[^A-Z0-9 &/()._-]", "", str(text).upper().replace("\n", " ")).strip(" ./-_")
+    s = re.sub(r"AA\d{4,}", " ", s).strip()
+    m = _ENTITY_CODE_RE.match(s)
+    return m.group(1) if m else None
+
+
+def resolve_remark(text, known=None) -> str:
+    """Remark -> short store label (or UNSPECIFIED / EXCESS / EXHIBITION …), fuzzy-matched to `known`."""
     import difflib
     raw = re.sub(r"\s+", " ", str(text).upper().strip())
     cand = clean_remark(text)
-    for key in (raw, cand):                                      # alias on raw first ("KPSM01")
+    for key in (raw, cand):
         if key in config.DCO_ALIAS:
-            return config.DCO_ALIAS[key]
+            return short_name(config.DCO_ALIAS[key])
     if cand in config.DCO_UNSPECIFIED_WORDS or re.match(r"^DC[-\s]?\d", cand) or cand.isdigit():
         return "UNSPECIFIED"
-    if cand.startswith(("EXCESS", "EXHIBITION")) or "ZERO STOCK" in cand:
-        return "EXCESS" if cand.startswith("EXCESS") or "ZERO STOCK" in cand else "EXHIBITION " + cand.replace("EXHIBITION", "").strip(" -(")
+    if cand.startswith("EXCESS") or "ZERO STOCK" in cand:
+        return "EXCESS"
+    if cand.startswith("EXHIBITION"):
+        return "EXHIBITION " + cand.replace("EXHIBITION", "").strip(" -(")
     cand = config.STORE_ALIAS.get(cand, cand)
     if known:
         if cand in known:
@@ -70,14 +120,36 @@ def resolve_remark(text, known=None, _fuzzy_cache=None) -> str:
     return cand
 
 
-def is_warehouse(short_name) -> bool:
-    return bool(_WH_RE.search(str(short_name).strip().upper()))
+def _common_prefix(a: str, b: str) -> int:
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        n += 1
+    return n
 
 
-def clean_store_col(series: pd.Series) -> pd.Series:
-    uniq = series.dropna().unique()
-    mapping = {u: normalise_store(u) for u in uniq}
-    return series.map(mapping).astype("category")
+def resolve_dco_store(site, remark, reg) -> str:
+    """Exact store name for one DCO line: the store typed in Remarks, matched to the exact
+    spelling used by DSR/SMR. When several legal entities have a store in the same town the
+    entity code in the remark (MSM/KF/ONE) or the receiving HO in `Site Name` decides."""
+    known = set(reg["tails"]) if reg else None
+    short = resolve_remark(remark, known)
+    if short in NON_STORE or short.startswith("EXHIBITION"):
+        return short
+    cands = (reg["tails"].get(short) if reg else None) or []
+    if not cands:
+        return short
+    if len(cands) == 1:
+        return cands[0]
+    hint = config.DCO_ENTITY_HINT.get(remark_entity_code(remark) or "")
+    if hint:
+        f = [c for c in cands if store_key(c).startswith(hint)]
+        if len(f) == 1:
+            return f[0]
+        cands = f or cands
+    sk = store_key(site)
+    return max(cands, key=lambda c: _common_prefix(store_key(c), sk))
 
 
 # ── dates / periods ───────────────────────────────────────────────────────────
@@ -144,22 +216,23 @@ def festival_bounds(name: str, year: int):
 
 # ── filters ───────────────────────────────────────────────────────────────────
 def apply_filters(df: pd.DataFrame, division="All", section="All", department="All",
-                  include_ho=True, store_col="STORE", party="All", brand="All") -> pd.DataFrame:
+                  include_ho=True, store_col="STORE", stores=None, parties=None) -> pd.DataFrame:
     out = df
     if out.empty:
         return out
-    if party != "All" and "PARTY" in out.columns:
-        out = out[out["PARTY"] == party]
-    if brand != "All" and "BRAND" in out.columns:
-        out = out[out["BRAND"] == brand]
     if division != "All" and "DIVISION" in out.columns:
         out = out[out["DIVISION"] == division]
     if section != "All" and "SECTION" in out.columns:
         out = out[out["SECTION"] == section]
     if department != "All" and "DEPARTMENT" in out.columns:
         out = out[out["DEPARTMENT"] == department]
+    if stores and store_col in out.columns:
+        out = out[out[store_col].isin(stores)]
+    if parties and "PARTY" in out.columns:
+        out = out[out["PARTY"].isin(parties)]
     if not include_ho and store_col in out.columns:
-        wh = {s for s in out[store_col].dropna().unique() if is_warehouse(s)}
+        wh = {s for s in out[store_col].dropna().unique() if is_warehouse(s) or str(s) in NON_STORE
+              or str(s).startswith("EXHIBITION")}
         if wh:
             out = out[~out[store_col].isin(wh)]
     return out
@@ -173,9 +246,10 @@ def filter_options(df: pd.DataFrame, col: str):
 
 # ── aggregations ──────────────────────────────────────────────────────────────
 def totals(df: pd.DataFrame) -> dict:
-    if df.empty:
+    if df is None or df.empty:
         return {"QTY": 0.0, "VALUE": 0.0, "LINES": 0}
-    return {"QTY": float(df["QTY"].sum()), "VALUE": float(df["VALUE"].sum()), "LINES": int(len(df))}
+    lines = int(df["LINES"].sum()) if "LINES" in df.columns else int(len(df))
+    return {"QTY": float(df["QTY"].sum()), "VALUE": float(df["VALUE"].sum()), "LINES": lines}
 
 
 def group_totals(df: pd.DataFrame, by: str) -> pd.DataFrame:
@@ -216,147 +290,194 @@ def trend(df: pd.DataFrame, kind: str) -> pd.DataFrame:
     return out
 
 
-def overview_numbers(df: pd.DataFrame, anchor, kind: str) -> dict:
-    """Everything an overview KPI row needs: current, last-year and
-    last-period totals plus per-day average."""
-    s, e = period_bounds(anchor, kind)
+def numbers_for_range(df: pd.DataFrame, start, end, lp_bounds=None, lp_label=None) -> dict:
+    """Totals for [start, end] with last-year and (optionally) a 'previous period' comparison."""
+    s, e = pd.Timestamp(start), pd.Timestamp(end)
     cur = slice_dates(df, s, e)
     ly_s, ly_e = last_year_bounds(s, e)
     ly = slice_dates(df, ly_s, ly_e)
-    lp_b = last_period_bounds(s, e, kind)
-    lp = slice_dates(df, *lp_b) if lp_b else None
+    lp = slice_dates(df, *lp_bounds) if lp_bounds else None
     t = totals(cur)
     days = n_days(s, e)
     return {
-        "start": s, "end": e, "cur": cur, "days": days,
-        "totals": t, "avg_day": t["VALUE"] / days if days else 0.0,
+        "start": s, "end": e, "cur": cur, "days": days, "totals": t,
+        "avg_day": t["VALUE"] / days if days else 0.0,
         "ly_totals": totals(ly), "ly_has_data": not ly.empty,
         "lp_totals": totals(lp) if lp is not None else None,
-        "lp_has_data": (lp is not None and not lp.empty),
-        "lp_label": {"DAILY": "vs LW", "WTD": "vs LW", "MTD": "vs LM"}.get(kind),
+        "lp_has_data": (lp is not None and not lp.empty), "lp_label": lp_label,
     }
 
 
-# ── dataset preparation (canonical → analysis columns) ───────────────────────
-def prep_sale(dsr: pd.DataFrame) -> pd.DataFrame:
-    if dsr.empty:
-        return dsr
-    out = pd.DataFrame({
-        "DATE": dsr["BILLDATE"].dt.normalize(),
-        "STORE": clean_store_col(dsr["SITENAME"]),
-        "PARTY": dsr["PARTY/SUPPLIER NAME"].astype("string").str.strip().str.upper().astype("category"),
-        "DIVISION": dsr["DIVISION"].astype("category"),
-        "SECTION": dsr["SECTION"].astype("category"),
-        "DEPARTMENT": dsr["DEPARTMENT"].astype("category"),
-        "BARCODE": dsr["BARCODE"].astype("string"),
-        "RSP": dsr["RSP"].astype("float32") if "RSP" in dsr.columns else 0.0,
-        "QTY": dsr["NETQTY"].astype("float32"),
-        "VALUE": dsr["NETAMT"].astype("float32"),
-        "COST": (dsr["COST PRICE"] * dsr["NETQTY"]).astype("float32"),
-    })
+def overview_numbers(df: pd.DataFrame, anchor, kind: str) -> dict:
+    s, e = period_bounds(anchor, kind)
+    lp = last_period_bounds(s, e, kind)
+    label = {"DAILY": "vs LW", "WTD": "vs LW", "MTD": "vs LM"}.get(kind)
+    return numbers_for_range(df, s, e, lp, label)
+
+
+def previous_equal_period(start, end):
+    """The period of the same length immediately before [start, end]."""
+    n = n_days(start, end)
+    return pd.Timestamp(start) - pd.Timedelta(days=n), pd.Timestamp(start) - pd.Timedelta(days=1)
+
+
+def month_bounds(year: int, month: int, cap=None):
+    s = pd.Timestamp(year=year, month=month, day=1)
+    e = s + pd.offsets.MonthEnd(0)
+    if cap is not None and e > pd.Timestamp(cap):
+        e = pd.Timestamp(cap)
+    return s, e
+
+
+def pivot_matrix(df: pd.DataFrame, rows: str, cols: str, metric="VALUE", max_cols=15, max_rows=200):
+    """rows × cols table of `metric`, columns limited to the biggest ones."""
+    if df.empty:
+        return pd.DataFrame()
+    g = df.groupby([rows, cols], observed=True)[metric].sum().reset_index()
+    top_cols = g.groupby(cols, observed=True)[metric].sum().nlargest(max_cols).index
+    g = g[g[cols].isin(top_cols)]
+    pv = g.pivot_table(index=rows, columns=cols, values=metric, aggfunc="sum", fill_value=0, observed=True)
+    pv = pv[pv.sum().sort_values(ascending=False).index]
+    pv["TOTAL"] = pv.sum(axis=1)
+    return pv.sort_values("TOTAL", ascending=False).head(max_rows)
+
+
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
+def weekday_table(df: pd.DataFrame) -> pd.DataFrame:
+    """Average value per calendar day for each weekday (a Saturday vs Tuesday pattern)."""
+    if df.empty:
+        return pd.DataFrame(columns=["WEEKDAY", "AVG_VALUE", "DAYS"])
+    daily = df.groupby("DATE")["VALUE"].sum().reset_index()
+    daily["WD"] = daily["DATE"].dt.weekday
+    g = daily.groupby("WD")["VALUE"].agg(AVG_VALUE="mean", DAYS="count").reindex(range(7)).reset_index()
+    g["WEEKDAY"] = [WEEKDAYS[i] for i in g["WD"]]
+    return g[["WEEKDAY", "AVG_VALUE", "DAYS"]]
+
+
+# ── analysis tables -> page frames ────────────────────────────────────────────
+def _cats(f: pd.DataFrame, cols) -> pd.DataFrame:
+    for c in cols:
+        if c in f.columns:
+            f[c] = f[c].astype("category")
+    return f
+
+
+def _nums(f: pd.DataFrame, cols) -> pd.DataFrame:
+    for c in cols:
+        if c in f.columns:
+            f[c] = f[c].astype("float32")
+    if "LINES" in f.columns:
+        f["LINES"] = f["LINES"].astype("int32")
+    return f
+
+
+_CAT = ["PARTY", "DIVISION", "SECTION", "DEPARTMENT"]
+_NUM = ["QTY", "VALUE", "COST", "RSPVALUE", "MRPVALUE"]
+
+
+def frame_sale(a: pd.DataFrame, reg) -> pd.DataFrame:
+    if a.empty:
+        return a
+    f = a.copy()
+    f["STORE"] = canon_col(f.pop("SITE"), reg)
+    return _nums(_cats(f, _CAT), _NUM)
+
+
+def frame_purchase(a: pd.DataFrame, reg) -> pd.DataFrame:
+    if a.empty:
+        return a
+    f = a.copy()
+    f["STORE"] = canon_col(f.pop("SITE"), reg)
+    return _nums(_cats(f, _CAT + ["RECEIVE_NO"]), _NUM)
+
+
+def resolve_dispatch_pairs(pairs: pd.DataFrame, reg) -> pd.Series:
+    """pairs has SITE + REMARK (unique rows) -> exact store label per row."""
+    return pd.Series([resolve_dco_store(s, r, reg) for s, r in zip(pairs["SITE"], pairs["REMARK"])],
+                     index=pairs.index)
+
+
+def dispatch_pair_map(a: pd.DataFrame, reg) -> pd.DataFrame:
+    """(SITE, REMARK) -> exact destination store, computed ONCE from the whole dispatch analysis
+    table so the overview pages and the Items tab always agree. Free-text / typo labels that match
+    no known store and have very few lines are folded into UNSPECIFIED."""
+    w = a.groupby(["SITE", "REMARK"], observed=True)["LINES"].sum().reset_index()
+    w["STORE"] = resolve_dispatch_pairs(w, reg)
+    known = set(reg["exact"].values()) if reg else set()
+    tot = w.groupby("STORE")["LINES"].sum()
+    weak = {x for x, c in tot.items()
+            if x not in known and c < config.DCO_MIN_ROWS_NEW_STORE and x not in NON_STORE
+            and not x.startswith("EXHIBITION")}
+    if weak:
+        w.loc[w["STORE"].isin(weak), "STORE"] = "UNSPECIFIED"
+    return w[["SITE", "REMARK", "STORE"]]
+
+
+def frame_dispatch(a: pd.DataFrame, reg) -> pd.DataFrame:
+    if a.empty:
+        return a
+    f = a.merge(dispatch_pair_map(a, reg), on=["SITE", "REMARK"], how="left")
+    f["ENTITY"] = canon_col(f["SITE"], reg)
+    f = f.drop(columns=["SITE", "REMARK"])
+    return _nums(_cats(f, _CAT + ["STORE", "STATUS"]), _NUM)
+
+
+def frame_stock(a: pd.DataFrame, reg) -> pd.DataFrame:
+    if a.empty:
+        return a
+    f = a.copy()
+    f["STORE"] = canon_col(f.pop("SITE"), reg)
+    return _nums(_cats(f, _CAT + ["AGE"]), _NUM)
+
+
+# ── barcode-level frames (Items tabs; built on demand for the months asked for) ──
+def items_sale(raw: pd.DataFrame, reg) -> pd.DataFrame:
+    if raw.empty:
+        return raw
+    f = pd.DataFrame({
+        "DATE": raw["BILLDATE"].dt.normalize(), "STORE": canon_col(raw["SITENAME"].astype("string").str.strip(), reg),
+        "PARTY": raw["PARTY"], "DIVISION": raw["DIVISION"], "SECTION": raw["SECTION"], "DEPARTMENT": raw["DEPARTMENT"],
+        "BARCODE": raw["BARCODE"], "RSP": raw["RSP"], "QTY": raw["NETQTY"], "VALUE": raw["NETAMT"]})
     for c in ("STYLE CODE", "BRAND"):
-        if c in dsr.columns:
-            out[c] = dsr[c].astype("category")
-    return out
+        if c in raw.columns:
+            f[c] = raw[c]
+    return _cats(f, _CAT + ["BRAND", "STYLE CODE"])
 
 
-def prep_purchase(grc: pd.DataFrame) -> pd.DataFrame:
-    if grc.empty:
-        return grc
-    out = pd.DataFrame({
-        "DATE": grc["GOOD INWARD DATE"].dt.normalize(),
-        "STORE": clean_store_col(grc["OWNER SITE NAME"]),
-        "PARTY": grc["PARTY/SUPPLIER NAME"].astype("string").str.strip().str.upper().astype("category"),
-        "DIVISION": grc["DIVISION"].astype("category"),
-        "SECTION": grc["SECTION"].astype("category"),
-        "DEPARTMENT": grc["DEPARTMENT"].astype("category"),
-        "BARCODE": grc["BARCODE"].astype("string"),
-        "RECEIVE_NO": grc["RECEIVE_NO"].astype("category"),
-        "QTY": grc["QTY"].astype("float32"),
-        "VALUE": (grc["RATE"] * grc["QTY"]).astype("float32"),
-    })
+def items_dispatch(raw: pd.DataFrame, reg, pair_map: pd.DataFrame = None) -> pd.DataFrame:
+    if raw.empty:
+        return raw
+    site = raw["STORE NAME"].astype("string").str.strip().astype(object)
+    rem = (raw["REMARKS"] if "REMARKS" in raw.columns else pd.Series("", index=raw.index)).astype("string").fillna("").astype(object)
+    pairs = pd.DataFrame({"SITE": site, "REMARK": rem}).drop_duplicates().reset_index(drop=True)
+    if pair_map is not None and not pair_map.empty:
+        pairs = pairs.merge(pair_map, on=["SITE", "REMARK"], how="left")
+        miss = pairs["STORE"].isna()
+        if miss.any():                                           # pair first seen after the tables were built
+            pairs.loc[miss, "STORE"] = resolve_dispatch_pairs(pairs[miss], reg)
+    else:
+        pairs["STORE"] = resolve_dispatch_pairs(pairs, reg)
+    key = pd.DataFrame({"SITE": site, "REMARK": rem}).merge(pairs, on=["SITE", "REMARK"], how="left")
+    f = pd.DataFrame({
+        "DATE": raw["DCO Date"].dt.normalize(), "STORE": key["STORE"].values, "BARCODE": raw["Barcode"],
+        "PARTY": raw["PARTY"], "DIVISION": raw["DIVISION"], "SECTION": raw["SECTION"], "DEPARTMENT": raw["DEPARTMENT"],
+        "QTY": raw["QTY"], "VALUE": raw["Rate"] * raw["QTY"]})
+    if "DCO STATUS" in raw.columns:
+        f["STATUS"] = raw["DCO STATUS"].values
+    return _cats(f, _CAT + ["STORE", "STATUS"])
+
+
+def items_stock(raw: pd.DataFrame, reg) -> pd.DataFrame:
+    if raw.empty:
+        return raw
+    f = pd.DataFrame({
+        "STORE": canon_col(raw["SITE NAME"].astype("string").str.strip(), reg), "PARTY": raw["PARTY"],
+        "DIVISION": raw["DIVISION"], "SECTION": raw["SECTION"], "DEPARTMENT": raw["DEPARTMENT"],
+        "BARCODE": raw["BARCODE"], "MRP": raw["MRP"], "QTY": raw["CLOSING"],
+        "VALUE": raw["COST PRICE"] * raw["CLOSING"]})
     for c in ("STYLE CODE", "BRAND"):
-        if c in grc.columns:
-            out[c] = grc[c].astype("category")
-    return out
-
-
-def barcode_party_lookup(grc_prepared: pd.DataFrame) -> pd.Series:
-    """BARCODE -> latest supplier (DCO and SMR carry no vendor, so we borrow it
-    from the purchase history)."""
-    if grc_prepared.empty:
-        return pd.Series(dtype="object")
-    last = (grc_prepared.sort_values("DATE")
-            .drop_duplicates("BARCODE", keep="last").set_index("BARCODE")["PARTY"])
-    return last.astype("object")
-
-
-def _map_party(barcodes: pd.Series, lookup: pd.Series) -> pd.Series:
-    """Party via the barcode's latest purchase; barcodes bought before the loaded
-    purchase history (or never purchased through GRC) are labelled UNMAPPED."""
-    return barcodes.map(lookup).astype(object).fillna("UNMAPPED").astype("category")
-
-
-def prep_dispatch(dco: pd.DataFrame, party_lookup: pd.Series = None, known_stores=None) -> pd.DataFrame:
-    if dco.empty:
-        return dco
-    entity = clean_store_col(dco["STORE NAME"])
-    store = entity
-    if config.DCO_STORE_FROM_REMARKS and "REMARKS" in dco.columns:
-        rem = dco["REMARKS"].astype("string").str.strip()
-        known = set(map(str, known_stores)) if known_stores is not None else None
-        mp = {u: resolve_remark(u, known) for u in rem.dropna().unique()}
-        real = rem.map(mp).astype(object).fillna("UNSPECIFIED")
-        if known:
-            vc = real.value_counts()
-            weak = {x for x, c in vc.items()
-                    if x not in known and c < config.DCO_MIN_ROWS_NEW_STORE and not is_warehouse(x)}
-            if weak:
-                real = real.where(~real.isin(weak), "UNSPECIFIED")
-        store = real.astype("category")
-    out = pd.DataFrame({
-        "DATE": dco["DCO Date"].dt.normalize(),
-        "STORE": store,
-        "ENTITY": entity,
-        "FROM": clean_store_col(dco["STOCK DISPATCH FROM"]),
-        "DIVISION": dco["DIVISION"].astype("category"),
-        "SECTION": dco["SECTION"].astype("category"),
-        "DEPARTMENT": dco["DEPARTMENT"].astype("category"),
-        "BARCODE": dco["Barcode"].astype("string"),
-        "DOC NO": dco["DOC NO"].astype("category"),
-        "QTY": dco["QTY"].astype("float32"),
-        "VALUE": (dco["Rate"] * dco["QTY"]).astype("float32"),
-        "RSP VALUE": (dco["RSP"] * dco["QTY"]).astype("float32"),
-    })
-    if "DCO STATUS" in dco.columns:
-        out["STATUS"] = dco["DCO STATUS"].astype("category")
-    for c in ("STYLE CODE", "BRAND"):
-        if c in dco.columns:
-            out[c] = dco[c].astype("category")
-    if party_lookup is not None and not party_lookup.empty:
-        out["PARTY"] = _map_party(out["BARCODE"], party_lookup)
-    return out
-
-
-def prep_stock(smr: pd.DataFrame, party_lookup: pd.Series = None) -> pd.DataFrame:
-    if smr.empty:
-        return smr
-    out = pd.DataFrame({
-        "STORE": clean_store_col(smr["SITE NAME"]),
-        "DIVISION": smr["DIVISION"].astype("category"),
-        "SECTION": smr["SECTION"].astype("category"),
-        "DEPARTMENT": smr["DEPARTMENT"].astype("category"),
-        "BARCODE": smr["BARCODE"].astype("string"),
-        "QTY": smr["CLOSING"].astype("float32"),
-        "VALUE": (smr["COST PRICE"] * smr["CLOSING"]).astype("float32"),      # at cost
-        "MRP VALUE": (smr["MRP"] * smr["CLOSING"]).astype("float32"),
-        "MRP": smr["MRP"].astype("float32"),
-    })
-    if "INWARD DATE" in smr.columns:
-        out["INWARD DATE"] = pd.to_datetime(smr["INWARD DATE"], errors="coerce")
-    for c in ("STYLE CODE", "BRAND"):
-        if c in smr.columns:
-            out[c] = smr[c].astype("category")
-    if party_lookup is not None and not party_lookup.empty:
-        out["PARTY"] = _map_party(out["BARCODE"], party_lookup)
-    return out
+        if c in raw.columns:
+            f[c] = raw[c]
+    return _cats(f[f["QTY"] != 0], _CAT + ["BRAND", "STYLE CODE"])

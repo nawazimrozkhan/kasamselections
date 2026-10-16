@@ -18,6 +18,11 @@ secrets keys) is in **`config.py`**. Nothing is hard-coded elsewhere.
 - **Backup before every overwrite** (`backups/<REPORT>/<month>_<time>.parquet`, newest 5 per
   month kept). Admin → Data & Backups can restore one.
 - SMR is a stock *snapshot*: the newest upload becomes current (old one backed up).
+- **Fast by design:** every upload also writes a small *analysis table* per month
+  (`analysis/DSR/2026-09.parquet` …: totals by date × store × party × division × section × department,
+  3×–80× smaller than the barcode-level history). All overview pages read only those, so the app opens in
+  seconds and uses ~150 MB. The barcode-level history stays in `master/` (nothing deleted) and is read —
+  only for the months chosen — by the **Items** tabs when you tick "Load barcode-level data".
 - Storage = a private GitHub repo (no card, no Google Cloud). Without GitHub secrets the app
   uses a local `ks_data/` folder (fine for testing; not for Streamlit Cloud).
 
@@ -82,20 +87,31 @@ Each morning: **05 · UPLOAD** → pick the report → drop the Excel → check 
 Extra pages can be granted per user (Admin → Users → Extra pages).
 
 ## Things to know
-- **Store names** are cleaned by `config.ENTITY_PATTERN` / `STORE_ALIAS`
-  (`MAANGALYA SHOPPING MALL PVT LTD-KHAMMAM` → `KHAMMAM`). Add spellings in `config.py`.
-- **Dispatch destination store** is NOT the DCO `Site Name` (that is only the group entity's HO,
-  e.g. `...-HO-HYD`). The real store is typed in **Remarks** (`MSM-BELAGAVI`, `KF-PILERU`,
-  `KPWEDDINGMALL` …). The app strips entity prefixes / scan-codes, applies `config.DCO_ALIAS`, and
-  fuzzy-matches to store names seen in DSR/SMR (≈94% of rows match known stores on your data).
-  Unclear free-text goes to `UNSPECIFIED`; `EXCESS` / `EXHIBITION …` are kept as non-store buckets
-  (hidden when "Include HO / non-store sites" is unticked). Keep Remarks as `<CODE>-<STORE>` for best results.
-- **Party for Dispatch / Stock**: DCO and SMR carry no vendor, so the party is taken from the
-  barcode's latest purchase in GRC. Barcodes bought before the loaded purchase history show as
-  `UNMAPPED` — load older GRC history and this shrinks.
-- **YTD** = financial year to date (from 1 April). Growth "vs LY" shows N/A until last-year data exists.
+- **Store names are shown exactly as in the data** (e.g. `MAANGALYA SHOPPING MALL PVT LTD-HANAMKONDA`).
+  Hanamkonda has three stores of three legal entities — they stay three. Across reports only trivial
+  spelling differences are matched (`VARNAM.` = `VARNAM/`, `PVT.LTD` = `PVT LTD`); the DSR spelling is shown.
+- **Party = the item's `SUB CATEGORY`**, the same value in DSR, GRC, DCO and SMR (checked on your files:
+  identical for every barcode that appears in more than one report). It is *not* the DSR `VENDOR` column
+  (that is the internal stock-source entity, e.g. `KASAM SELECTIONS - HO-HYD : MSM-…`) and not GRC
+  `SUPPLIER_NAME` (kept only as a reference column).
+- **Dispatch destination store** is NOT the DCO `Site Name` (that is only the group entity's HO, e.g.
+  `...-HO-HYD`). The real store is typed in **Remarks** (`MSM-BELAGAVI`, `KF-PILERU`, `KPWEDDINGMALL` …).
+  The app strips entity prefixes / scan-codes, applies `config.DCO_ALIAS`, fuzzy-matches to the store names
+  seen in DSR/SMR, and picks the right legal entity when a town has several (MSM / KF / ONE code, else the
+  receiving HO). Unclear free-text goes to `UNSPECIFIED`; `EXCESS` / `EXHIBITION …` are kept as non-store
+  buckets (hidden when "Include HO / non-store sites" is unticked). Keep Remarks as `<CODE>-<STORE>`.
+- **Date chooser:** DAILY has "Choose a day" + "Compare with" (same weekday last week / previous day).
+  Also MONTH (any month), RANGE (any from–to, vs the previous equal period and last year), FESTIVAL,
+  and on Sale: STORE-WISE, MATRIX (store × section/department/party heat-map) and TRENDS (7-day average,
+  weekday pattern). Sidebar filters: division / section / department / stores / parties.
+- **YTD** = financial year to date (from 1 April). "vs LY" shows N/A until last-year data exists.
 - **Dispatch value** is at purchase rate; **stock value** is at cost; sale is net amount.
 - If Ginesys renames a column, add the new spelling to that field's `aliases` in `schema.py`.
+
+### After updating from an older version
+The party now comes from `SUB CATEGORY`, which older loads did not keep. Re-run `convert_historical.py`
+once (same files; dates already loaded are simply replaced) — it also builds the analysis tables.
+If you ever load barcode-level data another way, Admin → Data & Backups → *Rebuild analysis tables*.
 
 ## Tests
 `python tests/test_pipeline.py` — builds fake files in the real Ginesys layouts and runs the whole

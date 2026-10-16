@@ -3,15 +3,15 @@ import streamlit as st
 
 import core
 import data_access as da
-from ui import ph, panel, html_table, spacer, kpi_card, fmt, fmt_qty
+from ui import ph, panel, html_table, spacer, kpi_card, fmt, fmt_qty, heat_table
 from views import common as cm
 
-
 TABS = ["OVERVIEW", "PARTY-WISE", "AGEING", "ITEMS"]
+AGE_ORDER = ["0–30", "31–60", "61–90", "91–180", "181–365", "365+", "No date"]
 
 
 def render():
-    ph("STOCK", "Stock on hand (SMR) — kitna stock hai, kahan hai, kaunsa item", "04")
+    ph("STOCK", "Stock on hand (SMR) — kitna stock hai, kahan hai, kaunsa party / item", "04")
     smr = da.stock()
     if smr.empty:
         return cm.no_data("No stock (SMR) data uploaded yet.")
@@ -21,8 +21,7 @@ def render():
     if df.empty:
         return st.info("No stock matches these filters.")
 
-    status = da.status().get("SMR", {})
-    snap = status.get("max_date")
+    snap = da.stock_snapshot()
     wh_names = {s for s in df["STORE"].astype(str).unique() if core.is_warehouse(s)}
     is_wh = df["STORE"].astype(str).isin(wh_names)
     wh, stores = df[is_wh], df[~is_wh]
@@ -36,7 +35,7 @@ def render():
         with c2:
             kpi_card("Stock at cost", fmt(df["VALUE"].sum()), "cost price × qty", "#4c6b8a")
         with c3:
-            kpi_card("Stock at MRP", fmt(df["MRP VALUE"].sum()), "MRP × qty", "#c08a3e")
+            kpi_card("Stock at MRP", fmt(df["MRPVALUE"].sum()), "MRP × qty", "#c08a3e")
         with c4:
             kpi_card("Warehouse / stores", f'{fmt_qty(wh["QTY"].sum())} / {fmt_qty(stores["QTY"].sum())}',
                      "units", "#6a9b5e")
@@ -49,63 +48,68 @@ def render():
         panel("Stock by site (value at cost)", html_table(g, [
             ("#", "#", "rank"), ("Site", "STORE", "text"), ("Type", "TYPE", "text"),
             ("Qty", "QTY", "qty"), ("Value at cost", "VALUE", "money"), ("Share", "SHARE", "share")]))
-        cm.export_buttons({"By site": g}, "stock_by_site", "stk_ov")
         spacer(8)
         cm.category_panels(df)
 
     elif sel == "PARTY-WISE":
-        ph("PARTY-WISE STOCK", "stock attributed to a party via the barcode's latest purchase", "")
-        if "PARTY" not in df.columns:
-            st.info("Upload purchase (GRC) data so stock can be tied to parties.")
-        else:
-            g = core.with_share(core.group_totals(df.assign(PARTY=df["PARTY"].astype(object).fillna("UNMAPPED")), "PARTY"))
-            panel(f"{len(g)} parties", html_table(g, [("#", "#", "rank"), ("Party", "PARTY", "text"),
-                                                       ("Stock qty", "QTY", "qty"), ("Value at cost", "VALUE", "money"),
-                                                       ("Share", "SHARE", "share")]))
-            cm.export_buttons({"Party-wise": g}, "stock_party_wise", "stk_pw")
+        ph("PARTY-WISE STOCK", "party = the item's SUB CATEGORY", "")
+        g = core.with_share(core.group_totals(df, "PARTY"))
+        g["PARTY"] = g["PARTY"].astype(str)
+        panel(f"{len(g)} parties", html_table(g, [("#", "#", "rank"), ("Party", "PARTY", "text"),
+                                                   ("Stock qty", "QTY", "qty"), ("Value at cost", "VALUE", "money"),
+                                                   ("Share", "SHARE", "share")]))
+        st.download_button("Download party stock (CSV)", g.drop(columns=["SHARE"]).to_csv(index=False).encode(),
+                           "party_stock.csv", "text/csv")
 
     elif sel == "AGEING":
         ph("STOCK AGEING", "days since last inward (older = slower)", "")
-        if "INWARD DATE" not in df.columns or df["INWARD DATE"].isna().all() or not snap:
-            st.info("This SMR export has no inward-date column.")
-        else:
-            ref = pd.Timestamp(snap)
-            age = (ref - df["INWARD DATE"]).dt.days
-            bucket = pd.cut(age, [-10_000, 30, 60, 90, 180, 365, 100_000],
-                            labels=["0–30", "31–60", "61–90", "91–180", "181–365", "365+"])
-            t = (df.assign(AGE=bucket.astype(object).fillna("No date"))
-                 .groupby("AGE")[["QTY", "VALUE"]].sum().reset_index())
-            order = ["0–30", "31–60", "61–90", "91–180", "181–365", "365+", "No date"]
-            t["o"] = t["AGE"].map({k: i for i, k in enumerate(order)})
-            t = core.with_share(t.sort_values("o"))
-            panel("Age buckets (days since last inward)", html_table(t, [
-                ("Age (days)", "AGE", "text"), ("Qty", "QTY", "qty"), ("Value at cost", "VALUE", "money"),
-                ("Share", "SHARE", "share")], max_height=False))
-            cm.export_buttons({"Ageing": t.drop(columns=["o"])}, "stock_ageing", "stk_age")
+        t = df.groupby("AGE", observed=True)[["QTY", "VALUE"]].sum().reset_index()
+        t["AGE"] = t["AGE"].astype(str)
+        t["o"] = t["AGE"].map({k: i for i, k in enumerate(AGE_ORDER)})
+        t = core.with_share(t.sort_values("o"))
+        panel("Age buckets (days since last inward)", html_table(t, [
+            ("Age (days)", "AGE", "text"), ("Qty", "QTY", "qty"), ("Value at cost", "VALUE", "money"),
+            ("Share", "SHARE", "share")], max_height=False))
+        spacer(8)
+        by = st.radio("Break the ageing down by", ["SECTION", "DEPARTMENT", "PARTY", "STORE"], horizontal=True, key="stk_age_by")
+        top = core.group_totals(df, by).head(15)[by].astype(str).tolist()
+        sub = df[df[by].astype(str).isin(top)]
+        pv = (sub.assign(**{by: sub[by].astype(str), "AGE": sub["AGE"].astype(str)})
+              .pivot_table(index=by, columns="AGE", values="QTY", aggfunc="sum", fill_value=0, observed=True))
+        pv = pv[[c for c in AGE_ORDER if c in pv.columns]]
+        pv["TOTAL"] = pv.sum(axis=1)
+        panel(f"Top 15 {by.lower()}s — stock qty by age", heat_table(pv.sort_values("TOTAL", ascending=False), money=False))
 
     elif sel == "ITEMS":
-        ph("ITEMS", "barcode / style / brand search", "")
-        c1, c2 = st.columns(2)
+        ph("ITEMS", "barcode / style / brand search (reads the current stock snapshot)", "")
         stores_opts = ["All sites"] + sorted(df["STORE"].astype(str).unique())
+        c1, c2 = st.columns(2)
         st_pick = c1.selectbox("Site", stores_opts, key="stk_site")
         q = c2.text_input("Search barcode / style / brand", key="stk_q")
-        cur = df if st_pick == "All sites" else df[df["STORE"].astype(str) == st_pick]
-        if q:
+        if not st.checkbox("Load barcode-level stock", value=False, key="stk_it_go",
+                           help="Reads the current stock snapshot (about 5 lakh rows)."):
+            return st.caption("Tick the box to load.")
+        cur = core.apply_filters(da.items("SMR"), ctl.division, ctl.section, ctl.department, include_ho=True,
+                                 stores=[st_pick] if st_pick != "All sites" else None,
+                                 parties=st.session_state.get("stk_parties") or None)
+        if q and not cur.empty:
             ql = q.strip().lower()
             mask = cur["BARCODE"].astype(str).str.lower().str.contains(ql, na=False)
             for c in ("STYLE CODE", "BRAND"):
                 if c in cur.columns:
                     mask |= cur[c].astype(str).str.lower().str.contains(ql, na=False)
             cur = cur[mask]
-        grp = ["BARCODE"] + [c for c in ("STYLE CODE", "BRAND", "DIVISION", "SECTION", "DEPARTMENT") if c in cur.columns]
+        if cur.empty:
+            return st.info("No stock matches.")
+        grp = ["BARCODE"] + [c for c in ("STYLE CODE", "BRAND", "PARTY", "DIVISION", "SECTION", "DEPARTMENT") if c in cur.columns]
         g = (cur.groupby(grp, observed=True).agg(QTY=("QTY", "sum"), VALUE=("VALUE", "sum"), MRP=("MRP", "max"))
              .reset_index().sort_values("QTY", ascending=False))
         st.caption(f"{len(g):,} items" + (" — showing top 500" if len(g) > 500 else ""))
         cols = [("Barcode", "BARCODE", "text")]
-        for c, lab in (("STYLE CODE", "Style"), ("BRAND", "Brand"), ("DIVISION", "Division"),
+        for c, lab in (("STYLE CODE", "Style"), ("BRAND", "Brand"), ("PARTY", "Party"), ("DIVISION", "Division"),
                        ("SECTION", "Section"), ("DEPARTMENT", "Department")):
             if c in g.columns:
                 cols.append((lab, c, "text"))
         cols += [("MRP", "MRP", "money"), ("Stock qty", "QTY", "qty"), ("Value at cost", "VALUE", "money")]
         panel("Items", html_table(g.head(500), cols))
-        cm.export_buttons({"Items": g}, "stock_items", "stk_items")
+        st.download_button("Download items (CSV)", g.to_csv(index=False).encode(), "items_stock.csv", "text/csv")

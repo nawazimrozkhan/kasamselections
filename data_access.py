@@ -1,7 +1,10 @@
 """
 data_access.py — what the pages call to get analysis-ready DataFrames.
-Heavy loads are cached per data *version* (changes when an upload happens),
-so normal page clicks never re-read the files.
+
+Pages load the small *analysis tables* (aggregated per month at upload time), so
+opening the app takes seconds and memory stays small. The barcode-level history is
+only read — for the months asked for — by the Items tabs (items() function).
+Everything is cached per data *version* (changes when an upload happens).
 """
 import pandas as pd
 import streamlit as st
@@ -10,90 +13,126 @@ import core
 import masterstore
 from auth.access_control import scope_df
 
-# Only the columns the pages actually use are read from parquet (saves RAM).
-USE_COLS = {
-    "DSR": ["SITENAME", "BILLDATE", "DIVISION", "SECTION", "DEPARTMENT", "BARCODE", "RSP",
-            "COST PRICE", "NETQTY", "NETAMT", "PARTY/SUPPLIER NAME", "STYLE CODE", "BRAND"],
-    "GRC": ["OWNER SITE NAME", "GOOD INWARD DATE", "PARTY/SUPPLIER NAME", "DIVISION", "SECTION",
-            "DEPARTMENT", "BARCODE", "RATE", "QTY", "RECEIVE_NO", "STYLE CODE", "BRAND"],
-    "DCO": ["STOCK DISPATCH FROM", "STORE NAME", "DCO Date", "Barcode", "DIVISION", "DEPARTMENT",
-            "SECTION", "Rate", "RSP", "QTY", "DOC NO", "DCO STATUS", "STYLE CODE", "BRAND", "REMARKS"],
-    "SMR": ["SITE NAME", "BARCODE", "DIVISION", "SECTION", "DEPARTMENT", "MRP", "COST PRICE",
-            "CLOSING", "INWARD DATE", "STYLE CODE", "BRAND", "SNAPSHOT_DATE"],
+REPORTS = ("DSR", "GRC", "DCO", "SMR")
+
+ITEM_COLS = {
+    "DSR": ["BILLDATE", "SITENAME", "PARTY", "DIVISION", "SECTION", "DEPARTMENT", "BARCODE", "RSP",
+            "NETQTY", "NETAMT", "STYLE CODE", "BRAND"],
+    "DCO": ["DCO Date", "STORE NAME", "REMARKS", "DCO STATUS", "PARTY", "DIVISION", "SECTION", "DEPARTMENT",
+            "Barcode", "Rate", "QTY", "STYLE CODE", "BRAND"],
+    "SMR": ["SITE NAME", "PARTY", "DIVISION", "SECTION", "DEPARTMENT", "BARCODE", "MRP", "COST PRICE",
+            "CLOSING", "STYLE CODE", "BRAND"],
 }
 
 
-@st.cache_resource(show_spinner="Loading data…", max_entries=2)
-def _raw(report: str, version: str) -> pd.DataFrame:
-    return masterstore.load_report(report, columns=USE_COLS[report])
-
-
-@st.cache_resource(show_spinner="Preparing sale data…", max_entries=2)
-def _sale(version: str) -> pd.DataFrame:
-    return core.prep_sale(_raw("DSR", version))
-
-
-@st.cache_resource(show_spinner="Preparing purchase data…", max_entries=2)
-def _purchase(version: str) -> pd.DataFrame:
-    return core.prep_purchase(_raw("GRC", version))
-
-
-@st.cache_resource(show_spinner="Preparing party lookup…", max_entries=2)
-def _lookup(version: str) -> pd.Series:
-    return core.barcode_party_lookup(_purchase(version))
-
-
-@st.cache_resource(show_spinner="Preparing dispatch data…", max_entries=2)
-def _dispatch(v_dco: str, v_grc: str, v_dsr: str, v_smr: str) -> pd.DataFrame:
-    known = set()
-    sale = _sale(v_dsr)
-    if not sale.empty:
-        known |= set(map(str, sale["STORE"].dropna().unique()))
-    smr = _raw("SMR", v_smr)
-    if not smr.empty:
-        known |= set(map(str, core.clean_store_col(smr["SITE NAME"]).dropna().unique()))
-    return core.prep_dispatch(_raw("DCO", v_dco), _lookup(v_grc), sorted(known) or None)
-
-
-@st.cache_resource(show_spinner="Preparing stock data…", max_entries=2)
-def _stock(v_smr: str, v_grc: str) -> pd.DataFrame:
-    return core.prep_stock(_raw("SMR", v_smr), _lookup(v_grc))
-
-
-# public getters (status is one small file; cached 20 s so reruns don't hit storage)
+# ── status / versions ─────────────────────────────────────────────────────────
 @st.cache_data(ttl=20, show_spinner=False)
 def status() -> dict:
     return masterstore.read_status()
 
 
 def versions() -> dict:
-    st_ = status()
-    return {r: str(st_.get(r, {}).get("version", "none")) for r in ("DSR", "GRC", "DCO", "SMR")}
+    s = status()
+    return {r: str(s.get(r, {}).get("version", "none")) for r in REPORTS}
+
+
+# ── analysis tables ───────────────────────────────────────────────────────────
+@st.cache_resource(show_spinner="Opening data…", max_entries=2)
+def _analysis(report: str, version: str):
+    """(DataFrame, error). Builds the analysis tables once if only barcode-level data exists."""
+    try:
+        if masterstore.analysis_stale(report):
+            masterstore.rebuild_analysis(report)
+        return masterstore.load_analysis(report), None
+    except Exception as e:                                   # e.g. old master without the party column
+        return pd.DataFrame(), f"{report}: {type(e).__name__}: {e}"
+
+
+@st.cache_resource(show_spinner=False, max_entries=2)
+def _registry(v_dsr: str, v_smr: str, v_grc: str) -> dict:
+    """One exact spelling per store across reports (DSR spelling wins, then SMR, then GRC)."""
+    srcs = []
+    for rep, v in (("DSR", v_dsr), ("SMR", v_smr), ("GRC", v_grc)):
+        a, _ = _analysis(rep, v)
+        srcs.append(a["SITE"] if not a.empty and "SITE" in a.columns else None)
+    return core.build_registry(*srcs)
+
+
+@st.cache_resource(show_spinner="Preparing…", max_entries=2)
+def _frame(report: str, v_report: str, v_dsr: str, v_smr: str, v_grc: str) -> pd.DataFrame:
+    a, _ = _analysis(report, v_report)
+    reg = _registry(v_dsr, v_smr, v_grc)
+    fn = {"DSR": core.frame_sale, "GRC": core.frame_purchase, "DCO": core.frame_dispatch,
+          "SMR": core.frame_stock}[report]
+    return fn(a, reg)
+
+
+def _get(report: str) -> pd.DataFrame:
+    v = versions()
+    return _frame(report, v[report], v["DSR"], v["SMR"], v["GRC"])
+
+
+def problems() -> list:
+    """Errors met while opening any report (shown as a banner)."""
+    v = versions()
+    out = []
+    for r in REPORTS:
+        err = _analysis(r, v[r])[1]
+        if err:
+            out.append(err)
+    return out
 
 
 def sale() -> pd.DataFrame:
-    return scope_df(_sale(versions()["DSR"]))
-
-
-def purchase() -> pd.DataFrame:
-    return _purchase(versions()["GRC"])
-
-
-def dispatch() -> pd.DataFrame:
-    v = versions()
-    return scope_df(_dispatch(v["DCO"], v["GRC"], v["DSR"], v["SMR"]))
-
-
-def stock() -> pd.DataFrame:
-    v = versions()
-    return scope_df(_stock(v["SMR"], v["GRC"]))
+    return scope_df(_get("DSR"))
 
 
 def sale_unscoped() -> pd.DataFrame:
-    return _sale(versions()["DSR"])
+    return _get("DSR")
+
+
+def purchase() -> pd.DataFrame:
+    return _get("GRC")
+
+
+def dispatch() -> pd.DataFrame:
+    return scope_df(_get("DCO"))
+
+
+def stock() -> pd.DataFrame:
+    return scope_df(_get("SMR"))
+
+
+def stock_snapshot():
+    a, _ = _analysis("SMR", versions()["SMR"])
+    return a["SNAPSHOT"].iloc[0] if not a.empty and "SNAPSHOT" in a.columns else None
+
+
+# ── barcode-level (only on demand, only the months needed) ────────────────────
+@st.cache_resource(show_spinner=False, max_entries=2)
+def _pair_map(v_dco: str, v_dsr: str, v_smr: str, v_grc: str) -> pd.DataFrame:
+    a, _ = _analysis("DCO", v_dco)
+    return core.dispatch_pair_map(a, _registry(v_dsr, v_smr, v_grc)) if not a.empty else pd.DataFrame()
+
+
+@st.cache_data(ttl=900, max_entries=3, show_spinner="Loading barcode-level data…")
+def _items(report: str, start: str, end: str, v_report: str, v_dsr: str, v_smr: str, v_grc: str) -> pd.DataFrame:
+    reg = _registry(v_dsr, v_smr, v_grc)
+    raw = masterstore.load_items(report, start or None, end or None, ITEM_COLS[report])
+    if report == "DCO":
+        return core.items_dispatch(raw, reg, _pair_map(v_report, v_dsr, v_smr, v_grc))
+    return {"DSR": core.items_sale, "SMR": core.items_stock}[report](raw, reg)
+
+
+def items(report: str, start=None, end=None) -> pd.DataFrame:
+    v = versions()
+    df = _items(report, "" if start is None else pd.Timestamp(start).strftime("%Y-%m-%d"),
+                "" if end is None else pd.Timestamp(end).strftime("%Y-%m-%d"),
+                v[report], v["DSR"], v["SMR"], v["GRC"])
+    return scope_df(df)
 
 
 def clear_caches():
     status.clear()
-    for f in (_raw, _sale, _purchase, _lookup, _dispatch, _stock):
+    for f in (_analysis, _registry, _frame, _pair_map, _items):
         f.clear()

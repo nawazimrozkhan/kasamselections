@@ -3,15 +3,15 @@ import streamlit as st
 
 import core
 import data_access as da
-from ui import ph, panel, html_table, spacer, kpi_card, fmt, fmt_qty, gp_pill
+from ui import ph, panel, html_table, spacer, fmt, heat_table
 from views import common as cm
 
 VALUE_LABEL, QTY_LABEL = "Net sale", "Units sold"
-TABS = ["DAILY", "WTD", "MTD", "YTD", "RANGE", "FESTIVAL", "STORE-WISE", "PARTY-WISE", "ITEMS"]
+TABS = ["DAILY", "WTD", "MTD", "YTD", "MONTH", "RANGE", "FESTIVAL", "STORE-WISE", "MATRIX", "TRENDS", "ITEMS"]
 
 
 def render():
-    ph("SALE", "Store sale (DSR) — barcode level, division / section / department", "03")
+    ph("SALE", "Store sale (DSR) — division / section / department / party, exact store names", "03")
     dsr = da.sale()
     if dsr.empty:
         return cm.no_data("No store sale (DSR) data uploaded yet.")
@@ -21,19 +21,22 @@ def render():
         return st.info("Nothing matches these filters.")
 
     sel = cm.tab_bar(TABS, "sal_tab")
-    if sel in core.PERIODS or sel == "RANGE":
-        kw = dict(entity_col="STORE", entity_label="Store", n=n,
-                  value_label=VALUE_LABEL, qty_label=QTY_LABEL, key="sal")
-        cur = (cm.range_overview(df, anchor, **kw) if sel == "RANGE"
-               else cm.period_overview(df, anchor, sel, **kw))
+    common = dict(entity_col="STORE", entity_label="Store", n=n, value_label=VALUE_LABEL, qty_label=QTY_LABEL)
+    if sel in core.PERIODS:
+        cur = cm.period_overview(df, anchor, sel, key="sal_" + sel.lower(), **common)
         if not cur.empty and "COST" in cur.columns:
             v, c = float(cur["VALUE"].sum()), float(cur["COST"].sum())
             if v:
                 st.caption(f"Gross margin on cost (net sale − cost): {fmt(v - c)} · {(v - c) / v * 100:.1f}%")
 
+    elif sel == "MONTH":
+        cm.month_overview(df, key="sal_month", **common)
+
+    elif sel == "RANGE":
+        cm.range_overview(df, key="sal_range", **common)
+
     elif sel == "FESTIVAL":
-        cm.festival_overview(df, "sal", entity_col="STORE", entity_label="Store", n=n,
-                             value_label=VALUE_LABEL, qty_label=QTY_LABEL, anchor=anchor)
+        cm.festival_overview(df, "sal", anchor=anchor, **common)
 
     elif sel == "STORE-WISE":
         ph("STORE-WISE SALE", "with growth vs last year where last-year data exists", "")
@@ -42,91 +45,90 @@ def render():
         ls, le = core.last_year_bounds(s, e)
         cur = core.group_totals(core.slice_dates(df, s, e), "STORE")
         ly = core.group_totals(core.slice_dates(df, ls, le), "STORE").rename(columns={"VALUE": "LY_VAL", "QTY": "LY_QTY"})
+        for f in (cur, ly):
+            f["STORE"] = f["STORE"].astype(str)
         m = cur.merge(ly, on="STORE", how="left")
-        m["STORE"] = m["STORE"].astype(str)
         m = core.with_share(m)
         m["GROWTH"] = [core.growth(a, b) if pd.notna(b) and b else None for a, b in zip(m["VALUE"], m["LY_VAL"])]
         cols = [("#", "#", "rank"), ("Store", "STORE", "text"), ("Units", "QTY", "qty"),
                 ("Net sale", "VALUE", "money"), ("Share", "SHARE", "share"),
                 ("LY sale", "LY_VAL", "money"), ("Growth vs LY", "GROWTH", "pct")]
         panel(f"{len(m)} stores · {s:%d %b} – {e:%d %b %Y}", html_table(m, cols))
-        cm.export_buttons({"Store-wise": m.drop(columns=["SHARE"])}, f"store_wise_sale_{pick.lower()}", "sal_sw")
+        st.download_button("Download store-wise (CSV)", m.drop(columns=["SHARE"]).to_csv(index=False).encode(),
+                           "store_wise_sale.csv", "text/csv")
 
-    elif sel == "PARTY-WISE":
-        ph("PARTY-WISE SALE", "sale, margin and sell-through per party (party = DSR sub category)", "")
-        if "PARTY" not in df.columns:
-            st.info("This DSR has no party column. Re-upload the DSR with the SUB CATEGORY column.")
+    elif sel == "MATRIX":
+        ph("STORE × CATEGORY MATRIX", "which store sells what — darker green = bigger", "")
+        c1, c2, c3 = st.columns(3)
+        pick = c1.radio("Period", core.PERIODS, horizontal=True, index=2, key="sal_mx_p")
+        dim = c2.radio("Columns", ["SECTION", "DEPARTMENT", "DIVISION", "PARTY"], horizontal=True, key="sal_mx_c")
+        metric = c3.radio("Show", ["VALUE", "QTY"], horizontal=True, key="sal_mx_m")
+        cur = core.slice_dates(df, *core.period_bounds(anchor, pick))
+        if cur.empty:
+            st.info("No data in this period.")
         else:
-            pick = st.radio("Period", core.PERIODS + ["All time"], horizontal=True, index=2, key="sal_pw")
-            if pick == "All time":
-                cur, ly = df, None
-            else:
-                s, e = core.period_bounds(anchor, pick)
-                cur = core.slice_dates(df, s, e)
-                ly = core.slice_dates(df, *core.last_year_bounds(s, e))
-            if cur.empty:
-                st.info("No sale in this period.")
-            else:
-                g = (cur.groupby("PARTY", observed=True)
-                     .agg(QTY=("QTY", "sum"), VALUE=("VALUE", "sum"), COST=("COST", "sum")).reset_index())
-                g["PARTY"] = g["PARTY"].astype(str)
-                g["MARGIN"] = ((g["VALUE"] - g["COST"]) / g["VALUE"] * 100).where(g["VALUE"] > 0)
-                stock_f = ctl.apply_to(da.stock())
-                if stock_f is not None and not stock_f.empty and "PARTY" in stock_f.columns:
-                    k = stock_f.groupby("PARTY", observed=True)["QTY"].sum().rename("STOCK").reset_index()
-                    k["PARTY"] = k["PARTY"].astype(str)
-                    g = g.merge(k, on="PARTY", how="left")
-                else:
-                    g["STOCK"] = 0.0
-                g["STOCK"] = g["STOCK"].fillna(0.0)
-                denom = g["QTY"] + g["STOCK"]
-                g["ST"] = (g["QTY"] / denom * 100).where(denom > 0)
-                if ly is not None and not ly.empty:
-                    l = ly.groupby("PARTY", observed=True)["VALUE"].sum().rename("LY_VAL").reset_index()
-                    l["PARTY"] = l["PARTY"].astype(str)
-                    g = g.merge(l, on="PARTY", how="left")
-                    g["GROWTH"] = [core.growth(a, b) if pd.notna(b) and b else None
-                                   for a, b in zip(g["VALUE"], g["LY_VAL"])]
-                else:
-                    g["LY_VAL"], g["GROWTH"] = None, None
-                g = core.with_share(g.sort_values("VALUE", ascending=False)).reset_index(drop=True)
-                panel(f"{len(g)} parties · {pick}", html_table(g, [
-                    ("#", "#", "rank"), ("Party", "PARTY", "text"), ("Units", "QTY", "qty"),
-                    ("Net sale", "VALUE", "money"), ("Share", "SHARE", "share"),
-                    ("Margin %", "MARGIN", "pct"), ("Stock now", "STOCK", "qty"),
-                    ("Sell-thru %", "ST", "pct"), ("LY sale", "LY_VAL", "money"),
-                    ("Growth vs LY", "GROWTH", "pct")]))
-                st.caption("Margin = (net sale − cost) ÷ net sale · Stock now = current SMR stock tied to the party "
-                           "via the barcode's latest purchase · Sell-thru = sold ÷ (sold + stock).")
-                cm.export_buttons({"Party-wise": g.drop(columns=["SHARE"])},
-                                  f"party_wise_sale_{pick.lower().replace(' ', '_')}", "sal_pw")
+            pv = core.pivot_matrix(cur, "STORE", dim, metric, max_cols=15)
+            pv.index = pv.index.astype(str)
+            panel(f"{len(pv)} stores × top {pv.shape[1] - 1} {dim.lower()}s", heat_table(pv, money=(metric == "VALUE")))
+            st.download_button("Download matrix (CSV)", pv.to_csv().encode(), "store_matrix.csv", "text/csv")
+
+    elif sel == "TRENDS":
+        ph("TRENDS", "daily sale with 7-day average, and which weekday sells most", "")
+        lo, hi = df["DATE"].min().date(), df["DATE"].max().date()
+        c1, c2, c3 = st.columns(3)
+        d_from = c1.date_input("From", value=max(lo, (pd.Timestamp(hi) - pd.Timedelta(days=59)).date()),
+                               min_value=lo, max_value=hi, key=f"sal_tr_from_{hi}")
+        d_to = c2.date_input("To", value=hi, min_value=lo, max_value=hi, key=f"sal_tr_to_{hi}")
+        metric = c3.radio("Show", ["VALUE", "QTY"], horizontal=True, key="sal_tr_m")
+        cur = core.slice_dates(df, pd.Timestamp(d_from), pd.Timestamp(d_to))
+        if cur.empty:
+            st.info("No data in this range.")
+        else:
+            daily = cur.groupby("DATE")[metric].sum()
+            daily = daily.reindex(pd.date_range(daily.index.min(), daily.index.max(), freq="D"), fill_value=0)
+            chart = pd.DataFrame({metric.title(): daily, "7-day average": daily.rolling(7, min_periods=1).mean()})
+            st.line_chart(chart, height=300)
+            w = core.weekday_table(cur.assign(VALUE=cur[metric]))
+            w["SHARE"] = w["AVG_VALUE"] / w["AVG_VALUE"].sum() * 100 if w["AVG_VALUE"].sum() else 0.0
+            panel("Average per weekday", html_table(w, [("Weekday", "WEEKDAY", "text"),
+                                                         ("Average / day", "AVG_VALUE", "money" if metric == "VALUE" else "qty"),
+                                                         ("Days counted", "DAYS", "qty"), ("Share", "SHARE", "share")],
+                                                   max_height=False))
 
     elif sel == "ITEMS":
-        ph("ITEMS", "search a barcode / style / brand — sale in the selected period", "")
-        pick = st.radio("Period", core.PERIODS + ["All time"], horizontal=True, index=2, key="sal_it")
-        cur = df if pick == "All time" else core.slice_dates(df, *core.period_bounds(anchor, pick))
-        stores = ["All stores"] + sorted(cur["STORE"].astype(str).unique()) if not cur.empty else ["All stores"]
-        c1, c2 = st.columns(2)
-        st_pick = c1.selectbox("Store", stores, key="sal_it_store")
-        q = c2.text_input("Search barcode / style / brand", key="sal_it_q")
-        if st_pick != "All stores":
-            cur = cur[cur["STORE"].astype(str) == st_pick]
-        if q:
+        ph("ITEMS", "barcode / style / brand — reads barcode-level data for the dates chosen", "")
+        lo, hi = df["DATE"].min().date(), df["DATE"].max().date()
+        c1, c2, c3 = st.columns(3)
+        d_from = c1.date_input("From", value=max(lo, pd.Timestamp(anchor).replace(day=1).date()),
+                               min_value=lo, max_value=hi, key=f"sal_it_from_{hi}")
+        d_to = c2.date_input("To", value=hi, min_value=lo, max_value=hi, key=f"sal_it_to_{hi}")
+        stores = ["All stores"] + sorted(df["STORE"].astype(str).unique())
+        st_pick = c3.selectbox("Store", stores, key="sal_it_store")
+        q = st.text_input("Search barcode / style / brand", key="sal_it_q")
+        if not st.checkbox("Load barcode-level data for these dates", value=False, key="sal_it_go",
+                           help="Reads only the months in the range. First load takes a few seconds."):
+            return st.caption("Tick the box to load.")
+        cur = core.apply_filters(da.items("DSR", d_from, d_to), ctl.division, ctl.section, ctl.department,
+                                 include_ho=False, stores=[st_pick] if st_pick != "All stores" else None,
+                                 parties=st.session_state.get("sal_parties") or None)
+        if q and not cur.empty:
             ql = q.strip().lower()
             mask = cur["BARCODE"].astype(str).str.lower().str.contains(ql, na=False)
             for c in ("STYLE CODE", "BRAND"):
                 if c in cur.columns:
                     mask |= cur[c].astype(str).str.lower().str.contains(ql, na=False)
             cur = cur[mask]
-        grp = ["BARCODE"] + [c for c in ("STYLE CODE", "BRAND", "DIVISION", "SECTION", "DEPARTMENT") if c in cur.columns]
+        if cur.empty:
+            return st.info("No sale for these dates / filters.")
+        grp = ["BARCODE"] + [c for c in ("STYLE CODE", "BRAND", "PARTY", "DIVISION", "SECTION", "DEPARTMENT") if c in cur.columns]
         g = (cur.groupby(grp, observed=True).agg(QTY=("QTY", "sum"), VALUE=("VALUE", "sum"), RSP=("RSP", "max"))
              .reset_index().sort_values("VALUE", ascending=False))
         st.caption(f"{len(g):,} items" + (" — showing top 500" if len(g) > 500 else ""))
         cols = [("Barcode", "BARCODE", "text")]
-        for c, lab in (("STYLE CODE", "Style"), ("BRAND", "Brand"), ("DIVISION", "Division"),
+        for c, lab in (("STYLE CODE", "Style"), ("BRAND", "Brand"), ("PARTY", "Party"), ("DIVISION", "Division"),
                        ("SECTION", "Section"), ("DEPARTMENT", "Department")):
             if c in g.columns:
                 cols.append((lab, c, "text"))
         cols += [("RSP", "RSP", "money"), ("Units", "QTY", "qty"), ("Net sale", "VALUE", "money")]
         panel("Items", html_table(g.head(500), cols))
-        cm.export_buttons({"Items": g}, "sale_items", "sal_items")
+        st.download_button("Download items (CSV)", g.to_csv(index=False).encode(), "items_sale.csv", "text/csv")
