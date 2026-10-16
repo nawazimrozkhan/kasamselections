@@ -223,3 +223,55 @@ def html_table(df, columns, max_height=True, empty="No data for this selection."
         rows.append("<tr>" + "".join(tds) + "</tr>")
     table = f"<table><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
     return f'<div class="scroll">{table}</div>' if max_height else table
+
+
+def heat_table(df, columns, heat_cols=None, max_height=True,
+               empty="No data for this selection.", **_):
+    """Like html_table, but numeric cells get a heat-map background.
+    columns: list of (header, key, kind); kind in text|qty|money|pct|share|rank.
+    heat_cols: keys to colour (default: every money/qty/pct column).
+    Positive values -> green, negative -> red, intensity relative to the
+    column's largest absolute value."""
+    if df is None or len(df) == 0:
+        return f'<div class="muted" style="padding:10px 2px">{esc(empty)}</div>'
+    numeric = ("qty", "money", "pct", "share")
+    if heat_cols is None:
+        heat_cols = [k for _, k, kind in columns if kind in ("qty", "money", "pct")]
+    col_max = {}
+    for k in heat_cols:
+        if k in df.columns:
+            vals = [abs(_num(x)) for x in df[k]]
+            col_max[k] = max(vals) if vals else 0.0
+    head = "".join(
+        f'<th class="{"tr" if kind in numeric else ""}">{esc(h)}</th>'
+        for h, _, kind in columns)
+    rows = []
+    for i, (_, r) in enumerate(df.iterrows(), start=1):
+        tds = []
+        for _, key, kind in columns:
+            v = r.get(key) if key != "#" else i
+            if kind == "rank":
+                tds.append(f'<td class="mono" style="color:#7d8a92">{i}</td>')
+                continue
+            if kind == "money":
+                txt, cls = fmt(v), "mono tr fw7"
+            elif kind == "qty":
+                txt, cls = fmt_qty(v), "mono tr"
+            elif kind == "pct":
+                txt, cls = fmt_pct(v), "mono tr"
+            elif kind == "share":
+                txt, cls = fmt_pct(_num(v)), "mono tr"
+            else:
+                tds.append(f"<td>{esc(v)}</td>")
+                continue
+            style = ""
+            mx = col_max.get(key, 0.0)
+            f = _num(v)
+            if mx and f:
+                a = 0.07 + 0.5 * min(abs(f) / mx, 1.0)
+                rgb = "0,128,96" if f > 0 else "176,58,46"
+                style = f' style="background:rgba({rgb},{a:.2f})"'
+            tds.append(f'<td class="{cls}"{style}>{txt}</td>')
+        rows.append("<tr>" + "".join(tds) + "</tr>")
+    table = f"<table><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    return f'<div class="scroll">{table}</div>' if max_height else table
