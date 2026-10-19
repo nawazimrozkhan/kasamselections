@@ -180,17 +180,17 @@
     }
   },
   "SMR": {
-    "version": "2026-10-19T17:32:35.297500",
-    "rows": 586782,
-    "min_date": "2026-10-14",
-    "max_date": "2026-10-14",
-    "last_upload": "19 Oct 2026 05:32 PM",
-    "uploaded_by": "historical load",
+    "version": "2026-10-19T13:01:41.101222",
+    "rows": 600329,
+    "min_date": "2026-10-19",
+    "max_date": "2026-10-19",
+    "last_upload": "19 Oct 2026 01:01 PM",
+    "uploaded_by": "nawaz",
     "parts": {
       "current": {
-        "rows": 586782,
-        "min": "2026-10-14",
-        "max": "2026-10-14"
+        "rows": 600329,
+        "min": "2026-10-19",
+        "max": "2026-10-19"
       }
     }
   }
