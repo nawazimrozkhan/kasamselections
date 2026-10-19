@@ -1,16 +1,17 @@
 """
-schema.py — how each Ginesys export maps to the app"s canonical columns.
+schema.py - how each Ginesys export maps to the app's canonical columns.
 
-Matched against the REAL Kasam Selections exports (Sep 2026):
   * header_row  : 1-based row where the header sits (SMR/DCO have 2 title rows)
   * aliases     : canonical name -> accepted real header spellings
                   (case/space-insensitive; typos like DEPARTEMENT included)
   * required    : must be present, else the upload is rejected
   * mode        : "append_by_date" -> new rows REPLACE only the same dates, all
                   other history is untouched (add, never wipe).
-                  "snapshot"       -> the report is a point-in-time stock
-                  position; latest snapshot becomes current (old one is backed up).
-If Ginesys renames a header, add the new spelling to that field"s aliases.
+                  "snapshot"       -> point-in-time stock position; latest
+                  snapshot becomes current (old one is backed up).
+PARTY is the vendor/party of the item and always comes from the SUB CATEGORY column
+(the DSR "VENDOR" column is the group's internal entity, not the party).
+If Ginesys renames a header, add the new spelling to that field's aliases.
 """
 
 REPORTS = {
@@ -30,15 +31,14 @@ REPORTS = {
             "COST PRICE": ["COST", "COST PRICE"],
             "NETQTY": ["BILL QUANTITY", "NETQTY"],
             "NETAMT": ["NET AMOUNT", "NETAMT"],
-            "PARTY/SUPPLIER NAME": ["VENDOR", "PARTY/SUPPLIER NAME", "SUB CATEGORY"],
+            "PARTY": ["SUB CATEGORY", "SUBCATEGORY"],
             "STYLE CODE": ["STYLE CODE"],
             "BRAND": ["BRAND"],
         },
         "required": ["SITENAME", "BILLDATE", "DIVISION", "SECTION", "DEPARTMENT",
-                     "BARCODE", "RSP", "COST PRICE", "NETQTY", "NETAMT",
-                     "PARTY/SUPPLIER NAME", "BILLNO"],
+                     "BARCODE", "RSP", "COST PRICE", "NETQTY", "NETAMT", "PARTY", "BILLNO"],
         "key_cols": ["SITENAME", "BILLDATE", "BARCODE", "BILLNO"],
-        "text_cols": ["BARCODE", "BILLNO", "STYLE CODE", "BRAND"],
+        "text_cols": ["BARCODE", "BILLNO", "STYLE CODE", "BRAND", "PARTY"],
         "numeric_cols": ["RSP", "COST PRICE", "NETQTY", "NETAMT"],
     },
     "GRC": {
@@ -49,8 +49,7 @@ REPORTS = {
             "OWNER SITE NAME": ["OWNER SITE NAME"],
             "GOOD INWARD DATE": ["GOOD INWARD DATE"],
             "RECEIVE_NO": ["RECEIVE_NO"],
-            # In the GRC (purchase) export the party name sits in the SUB CATEGORY column.
-            "PARTY/SUPPLIER NAME": ["SUB CATEGORY", "SUPPLIER_NAME", "PARTY/SUPPLIER NAME"],
+            "PARTY": ["SUB CATEGORY", "SUBCATEGORY", "SUPPLIER_NAME"],
             "DIVISION": ["DIVISION"],
             "SECTION": ["SECTION"],
             "DEPARTMENT": ["DEPARTEMENT", "DEPARTMENT"],
@@ -62,11 +61,11 @@ REPORTS = {
             "STYLE CODE": ["STYLE CODE"],
             "BRAND": ["BRAND"],
         },
-        "required": ["OWNER SITE NAME", "GOOD INWARD DATE", "PARTY/SUPPLIER NAME",
+        "required": ["OWNER SITE NAME", "GOOD INWARD DATE", "PARTY",
                      "DIVISION", "SECTION", "DEPARTMENT", "BARCODE", "RATE", "RSP",
                      "MRP", "QTY", "RECEIVE_NO"],
         "key_cols": ["OWNER SITE NAME", "GOOD INWARD DATE", "BARCODE", "RECEIVE_NO"],
-        "text_cols": ["BARCODE", "RECEIVE_NO", "STYLE CODE", "BRAND"],
+        "text_cols": ["BARCODE", "RECEIVE_NO", "STYLE CODE", "BRAND", "PARTY"],
         "numeric_cols": ["RATE", "RSP", "MRP", "QTY"],
     },
     "DCO": {
@@ -87,15 +86,16 @@ REPORTS = {
             "QTY": ["QTY", "RECEIVED_QUANTITY"],
             "STYLE CODE": ["STYLE CODE"],
             "BRAND": ["BRAND"],
+            "PARTY": ["SUB CATEGORY", "SUBCATEGORY"],
             "DOC NO": ["DOC NO"],
             "DCO STATUS": ["DCO STATUS"],
             "REMARKS": ["REMARKS"],          # holds the real destination store, e.g. "MSM-BELAGAVI"
         },
         "required": ["STOCK DISPATCH FROM", "STORE NAME", "DCO Date", "Barcode",
                      "DIVISION", "DEPARTMENT", "SECTION", "Rate", "MRP", "RSP",
-                     "QTY", "DOC NO"],
+                     "QTY", "DOC NO", "PARTY"],
         "key_cols": ["STORE NAME", "DCO Date", "Barcode", "DOC NO"],
-        "text_cols": ["Barcode", "DOC NO", "STYLE CODE", "BRAND", "REMARKS"],
+        "text_cols": ["Barcode", "DOC NO", "STYLE CODE", "BRAND", "REMARKS", "PARTY"],
         "numeric_cols": ["Rate", "MRP", "RSP", "QTY"],
     },
     "SMR": {
@@ -115,11 +115,12 @@ REPORTS = {
             "INWARD DATE": ["LAST INWARD DATE"],
             "STYLE CODE": ["STYLE", "STYLE CODE"],
             "BRAND": ["BRAND"],
+            "PARTY": ["SUBCATEGORY", "SUB CATEGORY"],
         },
         "required": ["SITE NAME", "BARCODE", "DIVISION", "SECTION", "DEPARTMENT",
-                     "MRP", "COST PRICE", "CLOSING"],
+                     "MRP", "COST PRICE", "CLOSING", "PARTY"],
         "key_cols": ["SITE NAME", "BARCODE"],
-        "text_cols": ["BARCODE", "STYLE CODE", "BRAND"],
+        "text_cols": ["BARCODE", "STYLE CODE", "BRAND", "PARTY"],
         "numeric_cols": ["MRP", "RSP", "COST PRICE", "CLOSING"],
     },
 }

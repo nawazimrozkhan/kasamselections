@@ -34,11 +34,14 @@ if not auth_manager.restore_session():
     st.stop()
 
 import data_access as da
-from views import purchase, dispatch, sale, stock, upload, admin
-
-ROUTES = {"01": purchase.render, "02": dispatch.render, "03": sale.render,
+from views import purchase, dispatch, sale, stock, upload, admin, daily, periods
+ROUTES = {"00": daily.render, "01": purchase.render, "02": dispatch.render, "03": sale.render,
           "04": stock.render, "05": upload.render, "06": admin.render}
-
+SUBPAGES = [("03.1", "YTD", "YTD"), ("03.2", "MTD", "MTD"), ("03.3", "WTD", "WTD"),
+            ("03.4", "MONTH ON MONTH", "MONTH"), ("03.5", "CUSTOM RANGE", "RANGE"),
+            ("03.6", "FESTIVAL", "FESTIVAL")]
+for _code, _lab, _kind in SUBPAGES:
+    ROUTES[_code] = (lambda k=_kind: periods.render(k))
 status = da.status()
 latest = [pd.Timestamp(v["max_date"]) for v in status.values() if v.get("max_date")]
 as_of = max(latest) if latest else None
@@ -53,6 +56,10 @@ for _problem in da.problems():
              "was added, re-run convert_historical.py (or re-upload the files).")
 
 pages = visible_pages()
+if any(c == "03" for c, _ in pages):          # same people who can see Sale get the period pages
+    sub = [(c, f"{c} · {lab}") for c, lab, _ in SUBPAGES]
+    at = next((i + 1 for i, (c, _) in enumerate(pages) if c == "00"), 0)
+    pages = pages[:at] + sub + pages[at:]
 with st.sidebar:
     R(f'<div style="padding:2px 0 12px"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">'
       f'<div style="width:24px;height:24px;background:#008060;border-radius:3px;display:flex;align-items:center;'
@@ -68,5 +75,13 @@ with st.sidebar:
         auth_manager.logout()
         st.rerun()
 
+if not pages:
+    st.error(f"No pages available for role '{st.session_state.get('role')}'. "
+             "Sign out and log in again, or check this user's role in Admin → Users.")
+    if st.button("Sign out"):
+        auth_manager.logout()
+        st.rerun()
+    st.stop()
+    
 code = next(c for c, lab in pages if lab == choice)
 ROUTES[code]()

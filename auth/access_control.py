@@ -12,6 +12,7 @@ from auth import database as db
 
 # code -> (nav label, roles that see it by default)
 PAGES = {
+    "00": ("DAILY", {"ADMIN", "MANAGEMENT", "CLUSTER_MANAGER"}),
     "01": ("PURCHASE", {"ADMIN", "MANAGEMENT", "CLUSTER_MANAGER"}),
     "02": ("DISPATCH", {"ADMIN", "MANAGEMENT", "CLUSTER_MANAGER"}),
     "03": ("SALE",     {"ADMIN", "MANAGEMENT", "CLUSTER_MANAGER", "STORE_MANAGER"}),

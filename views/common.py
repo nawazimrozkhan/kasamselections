@@ -1,9 +1,8 @@
 """
-views/common.py — blocks shared by Purchase / Dispatch / Sale / Stock so all
-pages look and behave identically (same period tabs, same filters, same
-Top/Bottom tables, same category breakdown).
+views/common.py - blocks shared by Purchase / Dispatch / Sale / Stock so all pages
+look and behave identically (period tabs, filters, Top/Bottom tables, breakdowns).
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pandas as pd
 import streamlit as st
@@ -16,34 +15,32 @@ from ui import (R, spacer, ph, panel, html_table, kpi_card, kpi_growth_html, fmt
 @dataclass
 class Controls:
     df: pd.DataFrame          # filtered data
-    full: pd.DataFrame        # unfiltered (same page) — for cross-page lookups
+    full: pd.DataFrame        # unfiltered (same page)
     anchor: pd.Timestamp
     top_n: int
-    division: str
-    section: str
-    department: str
-    party: str = "All"
-    brand: str = "All"
+    division: str = "All"
+    section: str = "All"
+    department: str = "All"
+    stores: list = field(default_factory=list)
+    parties: list = field(default_factory=list)
 
     def apply_to(self, other: pd.DataFrame) -> pd.DataFrame:
-        """Apply the same Division / Section / Department / Party / Brand filters to
-        another dataset (e.g. sale or stock shown next to purchase)."""
+        """Same Division / Section / Department / Party filters on another dataset
+        (e.g. sale or stock shown next to purchase)."""
         if other is None or other.empty:
             return other
         return core.apply_filters(other, self.division, self.section, self.department,
-                                  party=self.party, brand=self.brand)
+                                  parties=self.parties)
 
 
 def tab_bar(labels, key: str) -> str:
-    """Tab-style selector that renders ONLY the chosen tab (st.tabs would compute
-    every tab on every click — too slow on millions of rows)."""
-    sel = None
+    """Tab-style selector that renders ONLY the chosen tab."""
     if hasattr(st, "segmented_control"):
         sel = st.segmented_control("View", labels, default=labels[0], key=key,
                                    label_visibility="collapsed")
     else:
         sel = st.radio("View", labels, horizontal=True, key=key, label_visibility="collapsed")
-    return sel if sel in labels else labels[0]          # un-clicking keeps the first tab
+    return sel if sel in labels else labels[0]
 
 
 def no_data(msg="No data uploaded yet for this report. Upload it from the Upload page."):
@@ -59,11 +56,15 @@ def page_controls(df: pd.DataFrame, key: str, include_ho_default=True, dated=Tru
         division = st.selectbox("Division", core.filter_options(df, "DIVISION"), key=f"{key}_div")
         section = st.selectbox("Section", core.filter_options(df, "SECTION"), key=f"{key}_sec")
         department = st.selectbox("Department", core.filter_options(df, "DEPARTMENT"), key=f"{key}_dep")
-        party = brand = "All"
+        stores, parties, firms = [], [], []
+        if "STORE" in df.columns:
+            all_stores = core.filter_options(df, "STORE")[1:]
+            firm_of = {s: core.firm_of(s) for s in all_stores}
+            firms = st.multiselect("Firm", sorted(set(firm_of.values())), key=f"{key}_firms")
+            shown = [s for s in all_stores if not firms or firm_of[s] in firms]
+            stores = st.multiselect("Stores", shown, key=f"{key}_stores")
         if "PARTY" in df.columns:
-            party = st.selectbox("Party", core.filter_options(df, "PARTY"), key=f"{key}_party")
-        if "BRAND" in df.columns:
-            brand = st.selectbox("Brand", core.filter_options(df, "BRAND"), key=f"{key}_brand")
+            parties = st.multiselect("Parties", core.filter_options(df, "PARTY")[1:], key=f"{key}_parties")
         include_ho = st.checkbox("Include HO / non-store sites", value=include_ho_default, key=f"{key}_ho")
         top_n = int(st.number_input("Top / Bottom N", min_value=1, max_value=50,
                                     value=config.DEFAULT_TOP_N, step=1, key=f"{key}_n"))
@@ -72,12 +73,12 @@ def page_controls(df: pd.DataFrame, key: str, include_ho_default=True, dated=Tru
             lo, hi = df["DATE"].min().date(), df["DATE"].max().date()
             anchor = pd.Timestamp(st.date_input("As of date", value=hi, min_value=lo, max_value=hi,
                                                 key=f"{key}_asof_{hi}"))
+        eff_stores = stores or ([s for s in all_stores if firm_of[s] in firms] if firms else [])
     filtered = core.apply_filters(df, division, section, department, include_ho,
-                                  party=party, brand=brand)
-    return Controls(filtered, df, anchor, top_n, division, section, department, party, brand)
+                                  stores=eff_stores, parties=parties)
+    return Controls(filtered, df, anchor, top_n, division, section, department, stores, parties)
 
-
-# ── blocks ────────────────────────────────────────────────────────────────────
+# -- blocks ------------------------------------------------------------------
 def _cat_table(cur: pd.DataFrame, col: str):
     g = core.with_share(core.group_totals(cur, col))
     return html_table(g, [(col.title(), col, "text"), ("Qty", "QTY", "qty"),
@@ -106,20 +107,18 @@ def trend_chart(cur: pd.DataFrame, kind: str):
     t = core.trend(cur, kind)
     if t.empty:
         return
-    t = t.set_index("PERIOD")
-    st.bar_chart(t, height=220, color="#008060")
+    st.bar_chart(t.set_index("PERIOD"), height=220, color="#008060")
 
 
 def kpi_row(ov: dict, value_label: str, qty_label: str, entity_label: str, entity_count: int):
-    t = ov["totals"]
-    ly = ov["ly_totals"]
+    t, ly = ov["totals"], ov["ly_totals"]
     g_ly = core.growth(t["VALUE"], ly["VALUE"]) if ov["ly_has_data"] else None
     g_lp = core.growth(t["VALUE"], ov["lp_totals"]["VALUE"]) if ov["lp_has_data"] else None
     gh = ""
     if g_ly is not None:
         gh += kpi_growth_html(g_ly, "vs LY")
     if g_lp is not None:
-        gh += kpi_growth_html(g_lp, ov["lp_label"])
+        gh += kpi_growth_html(g_lp, ov["lp_label"] or "vs prev")
     c1, c2, c3, c4 = st.columns(4)
     with c1:
         kpi_card(value_label, fmt(t["VALUE"]), f'{ov["start"]:%d %b} – {ov["end"]:%d %b %Y}', "#1a2024", gh)
@@ -129,21 +128,6 @@ def kpi_row(ov: dict, value_label: str, qty_label: str, entity_label: str, entit
         kpi_card("Avg / day", fmt(ov["avg_day"]), f'{ov["days"]} day(s)', "#c08a3e")
     with c4:
         kpi_card(entity_label, f"{entity_count:,}", "active in period", "#6a9b5e")
-
-
-def period_overview(df: pd.DataFrame, anchor, kind: str, *, entity_col: str, entity_label: str,
-                    n: int, value_label: str, qty_label: str, key: str = "pov"):
-    """The standard overview for Daily / WTD / MTD / YTD. Returns the period slice.
-    The DAILY tab carries its own date chooser (defaults to the sidebar "As of date")."""
-    if kind == "DAILY" and anchor is not None and "DATE" in df.columns and not df.empty:
-        lo, hi = df["DATE"].min().date(), df["DATE"].max().date()
-        default = min(max(pd.Timestamp(anchor).date(), lo), hi)
-        c1, _ = st.columns([1, 3])
-        anchor = pd.Timestamp(c1.date_input("Choose date", value=default, min_value=lo, max_value=hi,
-                                            key=f"{key}_day_{default}"))
-    ov = core.overview_numbers(df, anchor, kind)
-    return _overview_body(ov, kind, kind, entity_col=entity_col, entity_label=entity_label, n=n,
-                          value_label=value_label, qty_label=qty_label, key=key)
 
 
 def _overview_body(ov: dict, title: str, trend_kind: str, *, entity_col: str, entity_label: str,
@@ -163,14 +147,58 @@ def _overview_body(ov: dict, title: str, trend_kind: str, *, entity_col: str, en
     panel("Trend", "")
     trend_chart(cur, trend_kind)
     export_buttons(_overview_sheets(cur, entity_col, entity_label),
-                   f"{key}_{title.lower()}_{ov['start']:%Y%m%d}_{ov['end']:%Y%m%d}", f"{key}_{title}_exp")
+                   f"{key}_{ov['start']:%Y%m%d}_{ov['end']:%Y%m%d}", f"{key}_exp")
     return cur
 
 
-def range_overview(df: pd.DataFrame, anchor, *, entity_col: str, entity_label: str, n: int,
+def period_overview(df: pd.DataFrame, anchor, kind: str, *, entity_col: str, entity_label: str,
+                    n: int, value_label: str, qty_label: str, key: str = "pov"):
+    """Standard overview for DAILY / WTD / MTD / YTD. Returns the period slice.
+    DAILY has its own date chooser and a comparison choice (same day last week / previous day)."""
+    if anchor is None or df.empty or "DATE" not in df.columns:
+        st.info("No data.")
+        return df.iloc[0:0]
+    if kind == "DAILY":
+        lo, hi = df["DATE"].min().date(), df["DATE"].max().date()
+        default = min(max(pd.Timestamp(anchor).date(), lo), hi)
+        c1, c2, _ = st.columns([1, 1, 2])
+        day = pd.Timestamp(c1.date_input("Choose date", value=default, min_value=lo, max_value=hi,
+                                         key=f"{key}_day_{default}"))
+        cmp_ = c2.radio("Compare with", ["Same day last week", "Previous day"], horizontal=True,
+                        key=f"{key}_cmp")
+        if cmp_ == "Previous day":
+            d = day - pd.Timedelta(days=1)
+            ov = core.numbers_for_range(df, day, day, (d, d), "vs PD")
+        else:
+            ov = core.numbers_for_range(df, day, day, core.last_period_bounds(day, day, "DAILY"), "vs LW")
+    else:
+        ov = core.overview_numbers(df, anchor, kind)
+    return _overview_body(ov, kind, kind, entity_col=entity_col, entity_label=entity_label, n=n,
+                          value_label=value_label, qty_label=qty_label, key=key)
+
+
+def month_overview(df: pd.DataFrame, *, entity_col: str, entity_label: str, n: int,
+                   value_label: str, qty_label: str, key: str = "month"):
+    """Any calendar month (vs same month last year and vs the previous month)."""
+    if df.empty or "DATE" not in df.columns:
+        st.info("No data.")
+        return df
+    hi = df["DATE"].max()
+    months = sorted({(d.year, d.month) for d in df["DATE"].dt.to_period("M").unique()}, reverse=True)
+    labels = [f"{y}-{m:02d}" for y, m in months]
+    pick = st.selectbox("Month", labels, key=f"{key}_m")
+    y, m = map(int, pick.split("-"))
+    s, e = core.month_bounds(y, m, cap=hi)
+    ps = s - pd.DateOffset(months=1)
+    pe = min(ps + (e - s), ps + pd.offsets.MonthEnd(0))
+    ov = core.numbers_for_range(df, s, e, (ps, pe), "vs prev month")
+    return _overview_body(ov, "MONTH", "DAILY", entity_col=entity_col, entity_label=entity_label,
+                          n=n, value_label=value_label, qty_label=qty_label, key=key)
+
+
+def range_overview(df: pd.DataFrame, anchor=None, *, entity_col: str, entity_label: str, n: int,
                    value_label: str, qty_label: str, key: str):
-    """Overview for any From → To date range (compares with the same dates last year
-    and with the equally long period just before)."""
+    """Any From -> To range (vs same dates last year and the equally long period before)."""
     if df.empty or "DATE" not in df.columns:
         st.info("No data.")
         return df
@@ -185,22 +213,13 @@ def range_overview(df: pd.DataFrame, anchor, *, entity_col: str, entity_label: s
     if s > e:
         st.warning("'From' date is after 'To' date.")
         return df.iloc[0:0]
-    cur = core.slice_dates(df, s, e)
-    ly = core.slice_dates(df, *core.last_year_bounds(s, e))
-    days = core.n_days(s, e)
-    pe = s - pd.Timedelta(days=1)
-    lp = core.slice_dates(df, pe - pd.Timedelta(days=days - 1), pe)
-    t = core.totals(cur)
-    ov = {"start": s, "end": e, "cur": cur, "days": days, "totals": t,
-          "avg_day": t["VALUE"] / days if days else 0.0,
-          "ly_totals": core.totals(ly), "ly_has_data": not ly.empty,
-          "lp_totals": core.totals(lp), "lp_has_data": not lp.empty, "lp_label": "vs prev"}
-    return _overview_body(ov, "RANGE", "YTD" if days > 62 else "DAILY", entity_col=entity_col,
+    ov = core.numbers_for_range(df, s, e, core.previous_equal_period(s, e), "vs prev period")
+    return _overview_body(ov, "RANGE", "YTD" if ov["days"] > 62 else "DAILY", entity_col=entity_col,
                           entity_label=entity_label, n=n, value_label=value_label,
                           qty_label=qty_label, key=key)
 
 
-# ── export ────────────────────────────────────────────────────────────────────
+# -- export ------------------------------------------------------------------
 def _plain(frame: pd.DataFrame) -> pd.DataFrame:
     out = frame.copy()
     for c in out.columns:
@@ -240,13 +259,11 @@ def _overview_sheets(cur: pd.DataFrame, entity_col: str, entity_label: str) -> d
         if c in cur.columns:
             sheets[f"By {c.title()}"] = core.with_share(core.group_totals(cur, c))
     if "DATE" in cur.columns:
-        d = cur.groupby(cur["DATE"].dt.normalize())[["QTY", "VALUE"]].sum().reset_index()
-        sheets["By Date"] = d
+        sheets["By Date"] = cur.groupby(cur["DATE"].dt.normalize())[["QTY", "VALUE"]].sum().reset_index()
     return sheets
 
 
 def festival_picker(key: str, max_date):
-    """Festival + year → (name, year, start, end)."""
     c1, c2 = st.columns(2)
     names = list(config.FESTIVALS.keys())
     name = c1.selectbox("Festival", names, key=f"{key}_fest")
@@ -260,7 +277,7 @@ def festival_picker(key: str, max_date):
 
 
 def festival_overview(df: pd.DataFrame, key: str, *, entity_col: str, entity_label: str,
-                      n: int, value_label: str, qty_label: str, anchor):
+                      n: int, value_label: str, qty_label: str, anchor=None):
     name, year, s, e = festival_picker(key, anchor)
     cur = core.slice_dates(df, s, e)
     prev_b = core.festival_bounds(name, year - 1)

@@ -1,5 +1,5 @@
 """
-ui.py — the KFSI look (Qlik Sense style, IBM Plex, KPI rings, compact tables)
+ui.py - the KFSI look (Qlik Sense style, IBM Plex, KPI rings, compact tables)
 and the small HTML helpers every page uses.
 """
 import html
@@ -91,7 +91,7 @@ def inject_css():
     st.markdown(CSS, unsafe_allow_html=True)
 
 
-# ── formatters ────────────────────────────────────────────────────────────────
+# -- formatters -----------------------------------------------------------------
 def _num(n) -> float:
     try:
         f = float(n)
@@ -141,7 +141,7 @@ def esc(x) -> str:
     return html.escape(str(x))
 
 
-# ── html primitives ───────────────────────────────────────────────────────────
+# -- html primitives ------------------------------------------------------------
 def R(markup: str):
     safe = "\n".join(line.lstrip() for line in markup.split("\n"))
     st.markdown(safe, unsafe_allow_html=True)
@@ -225,53 +225,31 @@ def html_table(df, columns, max_height=True, empty="No data for this selection."
     return f'<div class="scroll">{table}</div>' if max_height else table
 
 
-def heat_table(df, columns, heat_cols=None, max_height=True,
-               empty="No data for this selection.", **_):
-    """Like html_table, but numeric cells get a heat-map background.
-    columns: list of (header, key, kind); kind in text|qty|money|pct|share|rank.
-    heat_cols: keys to colour (default: every money/qty/pct column).
-    Positive values -> green, negative -> red, intensity relative to the
-    column's largest absolute value."""
-    if df is None or len(df) == 0:
+def heat_table(pv, money=True, max_height=True, empty="No data for this selection.", **_):
+    """Matrix (index = row label, columns = categories, optional TOTAL column) with a heat-map
+    background: green for positive, red for negative, intensity relative to the largest cell."""
+    if pv is None or len(pv) == 0:
         return f'<div class="muted" style="padding:10px 2px">{esc(empty)}</div>'
-    numeric = ("qty", "money", "pct", "share")
-    if heat_cols is None:
-        heat_cols = [k for _, k, kind in columns if kind in ("qty", "money", "pct")]
-    col_max = {}
-    for k in heat_cols:
-        if k in df.columns:
-            vals = [abs(_num(x)) for x in df[k]]
-            col_max[k] = max(vals) if vals else 0.0
-    head = "".join(
-        f'<th class="{"tr" if kind in numeric else ""}">{esc(h)}</th>'
-        for h, _, kind in columns)
+    df = pv.reset_index()
+    first = df.columns[0]
+    cols = list(df.columns[1:])
+    heat = [c for c in cols if str(c) != "TOTAL"]
+    mx = max((abs(_num(x)) for c in heat for x in df[c]), default=0.0)
+    f = fmt if money else fmt_qty
+    head = f"<th>{esc(str(first).title())}</th>" + "".join(f'<th class="tr">{esc(c)}</th>' for c in cols)
     rows = []
-    for i, (_, r) in enumerate(df.iterrows(), start=1):
-        tds = []
-        for _, key, kind in columns:
-            v = r.get(key) if key != "#" else i
-            if kind == "rank":
-                tds.append(f'<td class="mono" style="color:#7d8a92">{i}</td>')
-                continue
-            if kind == "money":
-                txt, cls = fmt(v), "mono tr fw7"
-            elif kind == "qty":
-                txt, cls = fmt_qty(v), "mono tr"
-            elif kind == "pct":
-                txt, cls = fmt_pct(v), "mono tr"
-            elif kind == "share":
-                txt, cls = fmt_pct(_num(v)), "mono tr"
-            else:
-                tds.append(f"<td>{esc(v)}</td>")
+    for _, r in df.iterrows():
+        tds = [f"<td>{esc(r[first])}</td>"]
+        for c in cols:
+            v = _num(r[c])
+            if str(c) == "TOTAL":
+                tds.append(f'<td class="mono tr fw7">{f(v)}</td>')
                 continue
             style = ""
-            mx = col_max.get(key, 0.0)
-            f = _num(v)
-            if mx and f:
-                a = 0.07 + 0.5 * min(abs(f) / mx, 1.0)
-                rgb = "0,128,96" if f > 0 else "176,58,46"
-                style = f' style="background:rgba({rgb},{a:.2f})"'
-            tds.append(f'<td class="{cls}"{style}>{txt}</td>')
+            if mx and v:
+                a = 0.07 + 0.5 * min(abs(v) / mx, 1.0)
+                style = f' style="background:rgba({"0,128,96" if v > 0 else "176,58,46"},{a:.2f})"'
+            tds.append(f'<td class="mono tr"{style}>{f(v)}</td>')
         rows.append("<tr>" + "".join(tds) + "</tr>")
     table = f"<table><thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
     return f'<div class="scroll">{table}</div>' if max_height else table

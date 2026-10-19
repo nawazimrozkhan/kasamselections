@@ -41,6 +41,14 @@ def is_warehouse(name) -> bool:
     """HO / warehouse / non-store buckets (exact or short name)."""
     return bool(_WH_RE.search(short_name(name)))
 
+def firm_of(name) -> str:
+    """Firm (legal entity) a store belongs to: 'MAANGALYA SHOPPING MALL PVT LTD-KHAMMAM' -> 'MAANGALYA'."""
+    k = store_key(name)
+    for label, prefix in config.FIRMS:
+        if k.startswith(prefix):
+            return label
+    m = _ENTITY_RE.match(re.sub(r"\s+", " ", str(name).strip().upper()))
+    return m.group(1).strip(" ./-_") if m else "OTHER"
 
 def build_registry(*sources) -> dict:
     """Canonical exact spelling per store, first source wins (pass DSR, then SMR, then GRC):

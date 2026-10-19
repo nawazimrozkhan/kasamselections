@@ -1,12 +1,12 @@
 """
-config.py — the ONLY place brand / paths / secrets / naming rules live.
+config.py - the ONLY place brand / paths / secrets / naming rules live.
 Nothing brand-specific is hard-coded anywhere else in the app.
 To clone this app for another brand: edit this file (+ replace assets/logo.png).
 """
 import os
 from pathlib import Path
 
-# ── Brand ─────────────────────────────────────────────────────────────────────
+# -- Brand ---------------------------------------------------------------------
 BRAND_NAME      = "KASAM SELECTIONS"          # shown in app bar, login, admin
 BRAND_LEGAL     = "Kasam Selections"
 APP_TITLE       = "KSSI"                      # browser tab title
@@ -16,15 +16,16 @@ PAGE_ICON       = "◆"
 LOGO_PATH       = "assets/logo.png"           # login screen logo (replace file)
 DEFAULT_SECRET_SESSION = "ks-default-session-secret-change-me"
 
-# ── Paths ─────────────────────────────────────────────────────────────────────
+# -- Paths ---------------------------------------------------------------------
 BASE_DIR        = Path(__file__).parent
 LOCAL_DATA_DIR  = BASE_DIR / "ks_data"        # used only when GitHub storage isn't configured
-MASTER_DIR      = "master"                    # <storage>/master/DSR.parquet ...
-BACKUP_DIR      = "backups"                   # <storage>/backups/DSR/<timestamp>.parquet
+MASTER_DIR      = "master"                    # <storage>/master/DSR/2026-09.parquet ...
+ANALYSIS_DIR    = "analysis"                  # <storage>/analysis/DSR/2026-09.parquet (small aggregates)
+BACKUP_DIR      = "backups"                   # <storage>/backups/DSR/<part>_<timestamp>.parquet
 KEEP_BACKUPS    = 5                           # newest N backups kept per report
 STATUS_FILE     = "master/_status.json"       # last-upload info per report
 
-# ── Secrets (st.secrets first, then environment variables) ───────────────────
+# -- Secrets (st.secrets first, then environment variables) ---------------------
 def get_secret(name: str, default: str = "") -> str:
     try:
         import streamlit as st
@@ -39,7 +40,7 @@ def get_secret(name: str, default: str = "") -> str:
 #   SUPABASE_URL, SUPABASE_KEY (service_role), SESSION_SECRET,
 #   GITHUB_TOKEN, GITHUB_REPO ("owner/repo"), GITHUB_BRANCH (optional)
 
-# ── Reports ───────────────────────────────────────────────────────────────────
+# -- Reports -------------------------------------------------------------------
 REPORT_TITLES = {
     "DSR": "DSR — Store Sale (barcode level)",
     "GRC": "GRC — Purchase (goods inward)",
@@ -47,7 +48,7 @@ REPORT_TITLES = {
     "SMR": "SMR — Stock on hand",
 }
 
-# ── Store-name rules ──────────────────────────────────────────────────────────
+# -- Store-name rules ----------------------------------------------------------
 # Selections sells inside several group legal entities, so Ginesys names look
 # like "MAANGALYA SHOPPING MALL PVT LTD-KHAMMAM" / "KASAM FASHIONS PVT.LTD-PILERU".
 # Group 2 of this pattern is the short store name. Add new entity words here.
@@ -62,7 +63,7 @@ STORE_ALIAS = {
 }
 
 # DCO "Site Name" is only the receiving entity's head office (e.g. ...-HO-HYD); the real
-# destination store is typed by hand in Remarks ("MSM-BELAGAVI", "KF-PILERU", "KPWEDDINGMALL" …).
+# destination store is typed by hand in Remarks ("MSM-BELAGAVI", "KF-PILERU", "KPWEDDINGMALL" ...).
 # core.resolve_remark() cleans it: strips these entity prefixes, junk scan-codes, applies the
 # aliases below, then fuzzy-matches against the store names seen in the DSR.
 DCO_STORE_FROM_REMARKS = True
@@ -76,6 +77,20 @@ DCO_ALIAS = {            # short codes people type -> store name as it appears i
     "JANATA": "KASAM PULLAIAH JANATHA SALE", "JANATA-FM": "KASAM PULLAIAH JANATHA SALE",
     "JANATA-FMJANATA-FM": "KASAM PULLAIAH JANATHA SALE", "SENATE": "SENATE FASHIONS",
 }
+# Remark entity code -> start of the store_key (letters/digits only) of that legal entity.
+# Decides between same-town stores of different entities (e.g. the three Hanamkonda stores).
+# KKF / VKF / KSH: add them here once you know which entity they stand for.
+DCO_ENTITY_HINT = {"MSM": "MAANGALYA", "KF": "KASAMFASHIONS", "ONE": "ONESHOPPING", "OSM": "ONESHOPPING"}
+# Firm (group legal entity) of a store: (label shown in the app, start of the store_key).
+# First match wins. Names matching nothing fall back to the text before "-" , else "OTHER".
+FIRMS = [
+    ("MAANGALYA",         "MAANGALYA"),
+    ("KASAM FASHIONS",    "KASAMFASHIONS"),
+    ("KASAM PULLAIAH",    "KASAMPULLAIAH"),
+    ("KASAM BROTHERS",    "KASAMBROTHER"),
+    ("ONE SHOPPING MALL", "ONESHOPPING"),
+    ("KASAM SELECTIONS",  "KASAMSELECTIONS"),
+]
 DCO_UNSPECIFIED_WORDS = {"", "FM", "HO", "HO-HYD", "NA", "NIL", "DM", "CTL"}   # -> UNSPECIFIED
 DCO_FUZZY_CUTOFF = 0.80
 # A label that matches no known store (DSR / stock sites) is only trusted as a NEW store once it has
@@ -86,14 +101,14 @@ DCO_MIN_ROWS_NEW_STORE = 100
 # (also treats the non-store buckets that dispatch remarks can resolve to)
 WAREHOUSE_REGEX = r"(^|[\s_\-])HO(-HYD)?$|^UNSPECIFIED$|^EXCESS|^EXHIBITION"
 
-# ── Periods ───────────────────────────────────────────────────────────────────
+# -- Periods -------------------------------------------------------------------
 FY_START_MONTH  = 4          # financial year starts 1 April (YTD = FY-to-date)
 DEFAULT_TOP_N   = 3
 
-# ── Roles ─────────────────────────────────────────────────────────────────────
+# -- Roles ---------------------------------------------------------------------
 ROLES = ["ADMIN", "MANAGEMENT", "CLUSTER_MANAGER", "STORE_MANAGER", "SALE_UPDATE"]
 
-# ── Festival calendar (from/to per year). Add next year's dates each year. ────
+# -- Festival calendar (from/to per year). Add next year's dates each year. ----
 FESTIVALS = {
     "SANKRANTHI": {2023: ("2023-01-01","2023-01-14"), 2024: ("2024-01-01","2024-01-14"),
                    2025: ("2025-01-01","2025-01-14"), 2026: ("2026-01-01","2026-01-14")},

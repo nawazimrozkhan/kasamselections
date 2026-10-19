@@ -78,9 +78,9 @@ def render():
         c4.metric("To", f"{pd.Timestamp(plan['max_date']):%d %b %Y}")
     st.caption("Month file(s) touched: " + ", ".join(plan["parts"]) +
                " — a backup of each is taken before it is overwritten.")
-    src = df.attrs.get("source_columns", {}).get("PARTY/SUPPLIER NAME")
+    src = df.attrs.get("source_columns", {}).get("PARTY")
     if src:
-        sample = ", ".join(map(str, df["PARTY/SUPPLIER NAME"].dropna().astype(str).unique()[:4]))
+        sample = ", ".join(map(str, df["PARTY"].dropna().astype(str).unique()[:4]))
         st.caption(f"Party is taken from the file's “{src}” column — e.g. {sample}")
     dropped = df.attrs.get("dropped_bad_dates", 0)
     if dropped:

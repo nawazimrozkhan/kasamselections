@@ -118,32 +118,35 @@ def render():
 
     elif sel == "ITEM-WISE":
         ph("ITEM-WISE", "barcode: dispatched vs sold vs stock remaining at store", "")
-        stores = ["All stores"] + sorted(df["STORE"].astype(str).unique())
-        c1, c2 = st.columns(2)
-        pick_store = c1.selectbox("Store", stores, key="dis_item_store")
-        pick = c2.radio("Period", core.PERIODS + ["All time"], horizontal=True, index=3, key="dis_item_p")
+        pick = st.radio("Period", core.PERIODS + ["All time"], horizontal=True, index=3, key="dis_item_p")
         if pick == "All time":
-            cur, cur_s = df, sale_f
+            s, e = None, None
         else:
             s, e = core.period_bounds(anchor, pick)
-            cur, cur_s = core.slice_dates(df, s, e), core.slice_dates(sale_f, s, e)
-        stk = stock_f
+        st.caption("Barcode-level data is read only for the months in the selected period.")
+        if not st.checkbox("Load barcode-level data", key="dis_it_go"):
+            return
+        raw_d = da.items("DCO", s, e)
+        raw_s = da.items("DSR", s, e)
+        raw_k = da.items("SMR")
+        if raw_d.empty:
+            return st.info("No dispatch in this period.")
+        # same Division / Section / Department / Party filters as the rest of the page
+        raw_d, raw_s, raw_k = ctl.apply_to(raw_d), ctl.apply_to(raw_s), ctl.apply_to(raw_k)
+        stores = ["All stores"] + sorted(raw_d["STORE"].astype(str).unique())
+        pick_store = st.selectbox("Store", stores, key="dis_item_store")
         if pick_store != "All stores":
-            cur = cur[cur["STORE"].astype(str) == pick_store]
-            cur_s = cur_s[cur_s["STORE"].astype(str) == pick_store] if not cur_s.empty else cur_s
-            stk = stk[stk["STORE"].astype(str) == pick_store] if not stk.empty else stk
-        g = cur.groupby("BARCODE", observed=True)[["QTY", "VALUE"]].sum().rename(
-            columns={"QTY": "D_QTY", "VALUE": "D_VAL"}).reset_index()
-        if not cur_s.empty:
-            g = g.merge(cur_s.groupby("BARCODE", observed=True)["QTY"].sum().rename("S_QTY").reset_index(),
-                        on="BARCODE", how="left")
-        else:
-            g["S_QTY"] = 0.0
-        if not stk.empty:
-            g = g.merge(stk.groupby("BARCODE", observed=True)["QTY"].sum().rename("STOCK").reset_index(),
-                        on="BARCODE", how="left")
-        else:
-            g["STOCK"] = 0.0
+            raw_d = raw_d[raw_d["STORE"].astype(str) == pick_store]
+            raw_s = raw_s[raw_s["STORE"].astype(str) == pick_store] if not raw_s.empty else raw_s
+            raw_k = raw_k[raw_k["STORE"].astype(str) == pick_store] if not raw_k.empty else raw_k
+        g = (raw_d.groupby("BARCODE", observed=True)[["QTY", "VALUE"]].sum()
+             .rename(columns={"QTY": "D_QTY", "VALUE": "D_VAL"}).reset_index())
+        for src, name in ((raw_s, "S_QTY"), (raw_k, "STOCK")):
+            if src is not None and not src.empty:
+                t = src.groupby("BARCODE", observed=True)["QTY"].sum().rename(name).reset_index()
+                g = g.merge(t, on="BARCODE", how="left")
+            else:
+                g[name] = 0.0
         g[["S_QTY", "STOCK"]] = g[["S_QTY", "STOCK"]].fillna(0)
         q = st.text_input("Search barcode", key="dis_item_q")
         if q:
@@ -151,6 +154,7 @@ def render():
         g = g.sort_values("D_QTY", ascending=False)
         st.caption(f"{len(g):,} barcodes" + (" — showing top 500" if len(g) > 500 else ""))
         panel("Dispatched vs sold vs stock", html_table(g.head(500), [
-            ("Barcode", "BARCODE", "text"), ("Dispatched qty", "D_QTY", "qty"), ("Dispatched value", "D_VAL", "money"),
-            ("Sold qty", "S_QTY", "qty"), ("Stock now", "STOCK", "qty")]))
+            ("Barcode", "BARCODE", "text"), ("Dispatched qty", "D_QTY", "qty"),
+            ("Dispatched value", "D_VAL", "money"), ("Sold qty", "S_QTY", "qty"),
+            ("Stock now", "STOCK", "qty")]))
         cm.export_buttons({"Items": g}, "dispatch_item_wise", "dis_item")
