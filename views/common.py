@@ -66,8 +66,11 @@ def page_controls(df: pd.DataFrame, key: str, include_ho_default=True, dated=Tru
         if "PARTY" in df.columns:
             parties = st.multiselect("Parties", core.filter_options(df, "PARTY")[1:], key=f"{key}_parties")
         include_ho = st.checkbox("Include HO / non-store sites", value=include_ho_default, key=f"{key}_ho")
-        top_n = int(st.number_input("Top / Bottom N", min_value=1, max_value=50,
-                                    value=config.DEFAULT_TOP_N, step=1, key=f"{key}_n"))
+        show_tb = st.checkbox("Show Top / Bottom only", value=False, key=f"{key}_tb")
+        top_n = 0
+        if show_tb:
+            top_n = int(st.number_input("Top / Bottom N", min_value=1, max_value=50,
+                                        value=config.DEFAULT_TOP_N, step=1, key=f"{key}_n"))
         anchor = None
         if dated and "DATE" in df.columns and not df.empty:
             lo, hi = df["DATE"].min().date(), df["DATE"].max().date()
@@ -93,6 +96,15 @@ def category_panels(cur: pd.DataFrame):
 
 
 def top_bottom_panels(cur: pd.DataFrame, entity_col: str, entity_label: str, n: int):
+    """n = 0 -> every entity in one full list (default). n > 0 -> Top N / Bottom N side by side."""
+    if not n:
+        g = core.with_share(core.group_totals(cur, entity_col))
+        g = g[g["VALUE"] != 0]
+        panel(f"All {len(g)} {entity_label}s",
+              html_table(g, [("#", "#", "rank"), (entity_label, entity_col, "text"),
+                             ("Qty", "QTY", "qty"), ("Value", "VALUE", "money"),
+                             ("Share", "SHARE", "share")]))
+        return
     top, bottom = core.top_bottom(cur, entity_col, n)
     a, b = st.columns(2)
     cols = [("#", "#", "rank"), (entity_label, entity_col, "text"),
