@@ -7,7 +7,7 @@ from ui import ph, panel, html_table, spacer, kpi_card, fmt, fmt_qty
 from views import common as cm
 
 VALUE_LABEL, QTY_LABEL = "Purchase value", "Purchase qty"
-TABS = ["DAILY", "WTD", "MTD", "YTD", "RANGE", "FESTIVAL", "PARTY-WISE", "TOP VENDORS"]
+TABS = ["DAILY", "WTD", "MTD", "YTD", "MONTH", "RANGE", "FESTIVAL", "PARTY-WISE", "TOP VENDORS"]
 
 
 def _party_table(cur: pd.DataFrame, sold: pd.DataFrame, stock: pd.DataFrame) -> pd.DataFrame:
@@ -49,6 +49,10 @@ def render():
     if sel in core.PERIODS:
         cm.period_overview(df, anchor, sel, entity_col="PARTY", entity_label="Party", n=n,
                            value_label=VALUE_LABEL, qty_label=QTY_LABEL, key="pur")
+
+    elif sel == "MONTH":
+        cm.month_overview(df, key="pur_month", entity_col="PARTY", entity_label="Party", n=n,
+                          value_label=VALUE_LABEL, qty_label=QTY_LABEL)
 
     elif sel == "RANGE":
         cm.range_overview(df, anchor, entity_col="PARTY", entity_label="Party", n=n,

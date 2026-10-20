@@ -7,7 +7,7 @@ from ui import ph, panel, html_table, spacer, kpi_card, fmt, fmt_qty, esc
 from views import common as cm
 
 VALUE_LABEL, QTY_LABEL = "Dispatch value", "Dispatch qty"
-TABS = ["DAILY", "WTD", "MTD", "YTD", "RANGE", "FESTIVAL", "DISPATCH vs SALE", "TOP / BOTTOM STORES",
+TABS = ["DAILY", "WTD", "MTD", "YTD", "MONTH", "RANGE", "FESTIVAL", "DISPATCH vs SALE", "TOP / BOTTOM STORES",
         "HIGH VALUE STORE", "ITEM-WISE"]
 
 
@@ -51,6 +51,10 @@ def render():
     if sel in core.PERIODS:
         cm.period_overview(df, anchor, sel, entity_col="STORE", entity_label="Store", n=n,
                            value_label=VALUE_LABEL, qty_label=QTY_LABEL, key="dis")
+
+    elif sel == "MONTH":
+        cm.month_overview(df, key="dis_month", entity_col="STORE", entity_label="Store", n=n,
+                          value_label=VALUE_LABEL, qty_label=QTY_LABEL)
 
     elif sel == "RANGE":
         cm.range_overview(df, anchor, entity_col="STORE", entity_label="Store", n=n,

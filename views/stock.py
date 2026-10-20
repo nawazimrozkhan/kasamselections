@@ -6,8 +6,58 @@ import data_access as da
 from ui import ph, panel, html_table, spacer, kpi_card, fmt, fmt_qty, heat_table
 from views import common as cm
 
-TABS = ["OVERVIEW", "PARTY-WISE", "AGEING", "ITEMS"]
+TABS = ["OVERVIEW", "FAST MOVING", "SLOW MOVING", "DEAD STOCK", "PARTY-WISE", "AGEING", "ITEMS"]
 AGE_ORDER = ["0–30", "31–60", "61–90", "91–180", "181–365", "365+", "No date"]
+
+
+def _movement(ctl, df, by, days):
+    """Per `by` group: stock now vs sold in the last `days` days (ending at the latest sale date)."""
+    sale = ctl.apply_to(da.sale())
+    my = set(df["STORE"].astype(str).unique())
+    if sale is not None and not sale.empty:
+        sale = sale[sale["STORE"].astype(str).isin(my)]
+    k = (df.assign(**{by: df[by].astype(str)}).groupby(by)[["QTY", "VALUE"]].sum()
+         .rename(columns={"QTY": "STOCK", "VALUE": "STOCK_VAL"}))
+    end = None
+    if sale is None or sale.empty:
+        m = k.reset_index()
+        m["SOLD"] = m["SALE"] = 0.0
+    else:
+        end = sale["DATE"].max()
+        w = core.slice_dates(sale, end - pd.Timedelta(days=days - 1), end)
+        s = (w.assign(**{by: w[by].astype(str)}).groupby(by)[["QTY", "VALUE"]].sum()
+             .rename(columns={"QTY": "SOLD", "VALUE": "SALE"}))
+        m = k.join(s, how="outer").fillna(0.0).reset_index()
+    den = m["SOLD"] + m["STOCK"]
+    m["ST"] = (m["SOLD"] / den * 100).where(den > 0)
+    m["COVER"] = (m["STOCK"] / (m["SOLD"] / days)).where(m["SOLD"] > 0)
+    return m, end
+
+
+def _move_kpis(m, days):
+    stock, sv, sold = float(m["STOCK"].sum()), float(m["STOCK_VAL"].sum()), float(m["SOLD"].sum())
+    dead = m[(m["STOCK"] > 0) & (m["SOLD"] == 0)]
+    dv = float(dead["STOCK_VAL"].sum())
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        kpi_card("Stock at cost", fmt(sv), f"{fmt_qty(stock)} units", "#1a2024")
+    with c2:
+        kpi_card(f"Sold · last {days}d", fmt_qty(sold), "units", "#4c6b8a")
+    with c3:
+        kpi_card("Sell-through", f"{sold / (sold + stock) * 100:.1f}%" if (sold + stock) else "—",
+                 "sold ÷ (sold + stock)", "#008060")
+    with c4:
+        kpi_card("Dead stock", fmt(dv), f"{dv / sv * 100:.1f}% of stock cost" if sv else "", "#b03a2e")
+    cover = stock / (sold / days) if sold else None
+    spacer(8)
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        kpi_card("Stock cover", f"{cover:.0f} days" if cover else "—", "at this sale rate", "#6a9b5e")
+    with c2:
+        kpi_card("Groups with no sale", f"{len(dead):,}", "stock but zero sold", "#b03a2e")
+    with c3:
+        kpi_card("Avg sale / day", fmt_qty(sold / days), "units", "#c08a3e")
+    spacer(8)
 
 
 def render():
@@ -50,6 +100,47 @@ def render():
             ("Qty", "QTY", "qty"), ("Value at cost", "VALUE", "money"), ("Share", "SHARE", "share")]))
         spacer(8)
         cm.category_panels(df)
+
+    elif sel in ("FAST MOVING", "SLOW MOVING", "DEAD STOCK"):
+        ph(sel, "stock now vs sold in the window · sell-through = sold ÷ (sold + stock) · cover = days of stock at current sale rate", "")
+        c1, c2, c3 = st.columns(3)
+        by = c1.selectbox("Group by", ["PARTY", "DEPARTMENT", "SECTION", "DIVISION", "STORE"], key="mv_by")
+        days = int(c2.radio("Window (days)", [30, 60, 90], horizontal=True, key="mv_days"))
+        cut = float(c3.number_input("Slow = sell-through below %", min_value=1, max_value=90, value=20, step=5, key="mv_cut"))
+        m, end = _movement(ctl, df, by, days)
+        if end is None:
+            return st.info("Upload DSR (sale) data to see movement.")
+        st.caption(f"Sale window: {(end - pd.Timedelta(days=days - 1)):%d %b} → {end:%d %b %Y}")
+        _move_kpis(m, days)
+        cols = [("#", "#", "rank"), (by.title(), by, "text"), ("Stock qty", "STOCK", "qty"),
+                ("Stock at cost", "STOCK_VAL", "money"), ("Sold qty", "SOLD", "qty"), ("Net sale", "SALE", "money"),
+                ("Sell-thru %", "ST", "pct"), ("Cover (days)", "COVER", "qty")]
+        if sel == "FAST MOVING":
+            t = m[m["SOLD"] > 0].sort_values(["ST", "SOLD"], ascending=False)
+            panel(f"{len(t)} fast movers · highest sell-through first", html_table(t, cols))
+        elif sel == "SLOW MOVING":
+            t = m[(m["STOCK"] > 0) & (m["SOLD"] > 0) & (m["ST"] < cut)].sort_values("ST")
+            panel(f"{len(t)} slow movers · selling, but sell-through below {cut:.0f}%", html_table(t, cols))
+        else:
+            t = m[(m["STOCK"] > 0) & (m["SOLD"] == 0)].sort_values("STOCK_VAL", ascending=False)
+            panel(f"{len(t)} with stock and NO sale in {days} days · biggest stock value first", html_table(t, cols))
+            if st.checkbox("Barcode-level dead stock (reads item data, slower)", key="stk_dead_go"):
+                s0, e0 = end - pd.Timedelta(days=days - 1), end
+                it_k = ctl.apply_to(da.items("SMR"))
+                it_s = ctl.apply_to(da.items("DSR", s0, e0))
+                my = set(df["STORE"].astype(str).unique())
+                it_k = it_k[it_k["STORE"].astype(str).isin(my)] if not it_k.empty else it_k
+                sold_bc = set(it_s["BARCODE"].astype(str)) if it_s is not None and not it_s.empty else set()
+                dead = it_k[~it_k["BARCODE"].astype(str).isin(sold_bc)]
+                g = (dead.groupby("BARCODE", observed=True).agg(QTY=("QTY", "sum"), VALUE=("VALUE", "sum"), MRP=("MRP", "max"))
+                     .reset_index().sort_values("VALUE", ascending=False))
+                g["BARCODE"] = g["BARCODE"].astype(str)
+                st.caption(f"{len(g):,} dead barcodes" + (" — showing top 500" if len(g) > 500 else ""))
+                panel("Dead barcodes (in stock, not sold in the window)", html_table(g.head(500), [
+                    ("Barcode", "BARCODE", "text"), ("MRP", "MRP", "money"), ("Stock qty", "QTY", "qty"),
+                    ("Stock at cost", "VALUE", "money")]))
+                cm.export_buttons({"Dead barcodes": g}, "dead_stock_barcodes", "stk_dead")
+        cm.export_buttons({sel.title(): t}, f"stock_{sel.lower().replace(' ', '_')}", "stk_mv")
 
     elif sel == "PARTY-WISE":
         ph("PARTY-WISE STOCK", "party = the item's SUB CATEGORY", "")

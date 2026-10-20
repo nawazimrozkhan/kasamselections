@@ -342,7 +342,7 @@ check(abs(its["QTY"].sum() - stock["QTY"].sum()) < 1, "items(SMR) total == analy
 
 # ───────────────────────── 7. every page / tab ─────────────────────────
 print("\n[7] pages render")
-from views import purchase as v_pur, dispatch as v_dis, sale as v_sal, stock as v_stk, upload as v_up, admin as v_adm, daily as v_dai
+from views import purchase as v_pur, dispatch as v_dis, sale as v_sal, stock as v_stk, upload as v_up, admin as v_adm
 import ui
 from auth import database as authdb
 authdb.list_users = lambda: [{"username": "nawaz", "role": "ADMIN", "store_code": None, "cluster": None, "email": None, "is_active": True, "page_access": []}]
@@ -373,8 +373,7 @@ S.update({"sal_stores": [DSR_STORES[1]], "sal_parties": [PARTIES[0]], "sal_tab":
 try: v_sal.render(); check(True, "Sale with store + party multiselect filters")
 except Exception as e: check(False, f"filters ({e})")
 for k in ("sal_stores", "sal_parties", "sal_tab"): S.pop(k, None)
-try: v_dai.render(); check(True, "Daily page renders")
-except Exception as e: check(False, f"Daily ({e})")
+try: v_up.render(); check(True, "Upload page renders")
 except Exception as e: check(False, f"Upload ({e})")
 check(isinstance(v_up._gaps("DSR"), list), "missed-day check runs")
 html = ui.html_table(pd.DataFrame({"S": ["A"], "VALUE": [1234567.0], "QTY": [10.0], "SHARE": [50.0], "R": [12.5]}),
@@ -392,9 +391,9 @@ check(set(da.sale()["STORE"].astype(str)) == {f"{K}-PILERU", "VARNAM."}, "cluste
 S["role"] = "MANAGEMENT"
 check(len(da.sale()) == len(da.sale_unscoped()), "management sees everything")
 from auth.access_control import visible_pages
-check([c for c, _ in visible_pages()] == ["00", "01", "02", "03", "04", "05"], "MANAGEMENT: all pages except Admin")
+check([c for c, _ in visible_pages()] == ["01", "02", "03", "04", "05"], "MANAGEMENT: all pages except Admin")
 S["role"] = "ADMIN"
-check([c for c, _ in visible_pages()] == ["00", "01", "02", "03", "04", "05", "06"], "ADMIN: all pages")
+check([c for c, _ in visible_pages()] == ["01", "02", "03", "04", "05", "06"], "ADMIN: all pages")
 S["role"] = "SALE_UPDATE"; check([c for c, _ in visible_pages()] == ["05"], "SALE_UPDATE: upload only")
 S["role"] = "ADMIN"
 
