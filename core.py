@@ -437,7 +437,7 @@ def frame_stock(a: pd.DataFrame, reg) -> pd.DataFrame:
         return a
     f = a.copy()
     f["STORE"] = canon_col(f.pop("SITE"), reg)
-    return _nums(_cats(f, _CAT + ["AGE"]), _NUM)
+    return _nums(_cats(f, _CAT + ["AGE"]), _NUM + ["AGEQTY", "AGEDAYS"])
 
 
 # ── barcode-level frames (Items tabs; built on demand for the months asked for) ──

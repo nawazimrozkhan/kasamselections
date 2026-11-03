@@ -8,6 +8,7 @@ from views import common as cm
 
 TABS = ["OVERVIEW", "FAST MOVING", "SLOW MOVING", "DEAD STOCK", "PARTY-WISE", "AGEING", "ITEMS"]
 AGE_ORDER = ["0–30", "31–60", "61–90", "91–180", "181–365", "365+", "No date"]
+AGED_BUCKETS = ["181–365", "365+"]          # "aged" = last inward more than 180 days ago
 
 
 def _movement(ctl, df, by, days):
@@ -18,6 +19,18 @@ def _movement(ctl, df, by, days):
         sale = sale[sale["STORE"].astype(str).isin(my)]
     k = (df.assign(**{by: df[by].astype(str)}).groupby(by)[["QTY", "VALUE"]].sum()
          .rename(columns={"QTY": "STOCK", "VALUE": "STOCK_VAL"}))
+    if "AGE" in df.columns:
+        old = df[df["AGE"].astype(str).isin(AGED_BUCKETS)]
+        a = (old.assign(**{by: old[by].astype(str)}).groupby(by)[["QTY", "VALUE"]].sum()
+             .rename(columns={"QTY": "AGED_QTY", "VALUE": "AGED_VAL"}))
+        k = k.join(a, how="left")
+    extra = [c for c in ("AGEQTY", "AGEDAYS") if c in df.columns]      # exact age (needs rebuilt analysis tables)
+    if extra:
+        k = k.join(df.groupby(df[by].astype(str))[extra].sum(), how="left")
+    for c in ("AGED_QTY", "AGED_VAL", "AGEQTY", "AGEDAYS"):
+        if c not in k.columns:
+            k[c] = 0.0
+    k[["AGED_QTY", "AGED_VAL", "AGEQTY", "AGEDAYS"]] = k[["AGED_QTY", "AGED_VAL", "AGEQTY", "AGEDAYS"]].fillna(0.0)
     end = None
     if sale is None or sale.empty:
         m = k.reset_index()
@@ -31,6 +44,8 @@ def _movement(ctl, df, by, days):
     den = m["SOLD"] + m["STOCK"]
     m["ST"] = (m["SOLD"] / den * 100).where(den > 0)
     m["COVER"] = (m["STOCK"] / (m["SOLD"] / days)).where(m["SOLD"] > 0)
+    m["AGED_PCT"] = (m["AGED_QTY"] / m["STOCK"] * 100).where(m["STOCK"] > 0)
+    m["AVG_AGE"] = (m["AGEDAYS"] / m["AGEQTY"]).where(m["AGEQTY"] > 0)
     return m, end
 
 
@@ -38,25 +53,29 @@ def _move_kpis(m, days):
     stock, sv, sold = float(m["STOCK"].sum()), float(m["STOCK_VAL"].sum()), float(m["SOLD"].sum())
     dead = m[(m["STOCK"] > 0) & (m["SOLD"] == 0)]
     dv = float(dead["STOCK_VAL"].sum())
-    c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        kpi_card("Stock at cost", fmt(sv), f"{fmt_qty(stock)} units", "#1a2024")
-    with c2:
-        kpi_card(f"Sold · last {days}d", fmt_qty(sold), "units", "#4c6b8a")
-    with c3:
-        kpi_card("Sell-through", f"{sold / (sold + stock) * 100:.1f}%" if (sold + stock) else "—",
-                 "sold ÷ (sold + stock)", "#008060")
-    with c4:
-        kpi_card("Dead stock", fmt(dv), f"{dv / sv * 100:.1f}% of stock cost" if sv else "", "#b03a2e")
+    av, aq = float(m["AGED_VAL"].sum()), float(m["AGED_QTY"].sum())
     cover = stock / (sold / days) if sold else None
-    spacer(8)
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        kpi_card("Stock cover", f"{cover:.0f} days" if cover else "—", "at this sale rate", "#6a9b5e")
-    with c2:
-        kpi_card("Groups with no sale", f"{len(dead):,}", "stock but zero sold", "#b03a2e")
-    with c3:
-        kpi_card("Avg sale / day", fmt_qty(sold / days), "units", "#c08a3e")
+    # one card below the other
+    kpi_card("Stock at cost", fmt(sv), f"{fmt_qty(stock)} units", "#1a2024")
+    spacer(6)
+    kpi_card(f"Sold · last {days}d", fmt_qty(sold), "units", "#4c6b8a")
+    spacer(6)
+    kpi_card("Sell-through", f"{sold / (sold + stock) * 100:.1f}%" if (sold + stock) else "—",
+             "sold ÷ (sold + stock)", "#008060")
+    spacer(6)
+    aq_, ad_ = float(m["AGEQTY"].sum()), float(m["AGEDAYS"].sum())
+    kpi_card("Average stock age", f"{ad_ / aq_:.0f} days" if aq_ else "—",
+             "since last inward · qty-weighted" if aq_ else "rebuild analysis tables (Admin) to see this", "#8a5a9b")
+    spacer(6)
+    kpi_card("Aged stock (180+ days)", fmt(av), f"{av / sv * 100:.1f}% of stock cost · {fmt_qty(aq)} units" if sv else "", "#8a5a9b")
+    spacer(6)
+    kpi_card("Dead stock", fmt(dv), f"{dv / sv * 100:.1f}% of stock cost" if sv else "", "#b03a2e")
+    spacer(6)
+    kpi_card("Stock cover", f"{cover:.0f} days" if cover else "—", "at this sale rate", "#6a9b5e")
+    spacer(6)
+    kpi_card("Groups with no sale", f"{len(dead):,}", "stock but zero sold", "#b03a2e")
+    spacer(6)
+    kpi_card("Avg sale / day", fmt_qty(sold / days), "units", "#c08a3e")
     spacer(8)
 
 
@@ -79,16 +98,14 @@ def render():
     sel = cm.tab_bar(TABS, "stk_tab")
     if sel == "OVERVIEW":
         ph("STOCK OVERVIEW", f"snapshot of {snap}" if snap else "", "")
-        c1, c2, c3, c4 = st.columns(4)
-        with c1:
-            kpi_card("Total stock", fmt_qty(df["QTY"].sum()), "units", "#1a2024")
-        with c2:
-            kpi_card("Stock at cost", fmt(df["VALUE"].sum()), "cost price × qty", "#4c6b8a")
-        with c3:
-            kpi_card("Stock at MRP", fmt(df["MRPVALUE"].sum()), "MRP × qty", "#c08a3e")
-        with c4:
-            kpi_card("Warehouse / stores", f'{fmt_qty(wh["QTY"].sum())} / {fmt_qty(stores["QTY"].sum())}',
-                     "units", "#6a9b5e")
+        kpi_card("Total stock", fmt_qty(df["QTY"].sum()), "units", "#1a2024")
+        spacer(6)
+        kpi_card("Stock at cost", fmt(df["VALUE"].sum()), "cost price × qty", "#4c6b8a")
+        spacer(6)
+        kpi_card("Stock at MRP", fmt(df["MRPVALUE"].sum()), "MRP × qty", "#c08a3e")
+        spacer(6)
+        kpi_card("Warehouse / stores", f'{fmt_qty(wh["QTY"].sum())} / {fmt_qty(stores["QTY"].sum())}',
+                 "units", "#6a9b5e")
         spacer(8)
         cm.top_bottom_panels(stores, "STORE", "Store", n)
         spacer(8)
@@ -114,7 +131,8 @@ def render():
         _move_kpis(m, days)
         cols = [("#", "#", "rank"), (by.title(), by, "text"), ("Stock qty", "STOCK", "qty"),
                 ("Stock at cost", "STOCK_VAL", "money"), ("Sold qty", "SOLD", "qty"), ("Net sale", "SALE", "money"),
-                ("Sell-thru %", "ST", "pct"), ("Cover (days)", "COVER", "qty")]
+                ("Sell-thru %", "ST", "pct"), ("Cover (days)", "COVER", "qty"),
+                ("Avg age (days)", "AVG_AGE", "qty"), ("Aged 180+ qty", "AGED_QTY", "qty"), ("Aged 180+ value", "AGED_VAL", "money"), ("Aged %", "AGED_PCT", "pct")]
         if sel == "FAST MOVING":
             t = m[m["SOLD"] > 0].sort_values(["ST", "SOLD"], ascending=False)
             panel(f"{len(t)} fast movers · highest sell-through first", html_table(t, cols))
@@ -140,6 +158,16 @@ def render():
                     ("Barcode", "BARCODE", "text"), ("MRP", "MRP", "money"), ("Stock qty", "QTY", "qty"),
                     ("Stock at cost", "VALUE", "money")]))
                 cm.export_buttons({"Dead barcodes": g}, "dead_stock_barcodes", "stk_dead")
+        if "AGE" in df.columns and not t.empty:
+            spacer(8)
+            top = t[by].astype(str).head(15).tolist()
+            sub = df[df[by].astype(str).isin(top)]
+            pv = (sub.assign(**{by: sub[by].astype(str), "AGE": sub["AGE"].astype(str)})
+                  .pivot_table(index=by, columns="AGE", values="QTY", aggfunc="sum", fill_value=0, observed=True))
+            pv = pv[[c for c in AGE_ORDER if c in pv.columns]]
+            pv["TOTAL"] = pv.sum(axis=1)
+            panel(f"Stock ageing of these {sel.lower()} (top 15 {by.lower()}s, qty by days since last inward)",
+                  heat_table(pv.sort_values("TOTAL", ascending=False), money=False))
         cm.export_buttons({sel.title(): t}, f"stock_{sel.lower().replace(' ', '_')}", "stk_mv")
 
     elif sel == "PARTY-WISE":

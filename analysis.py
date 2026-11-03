@@ -7,7 +7,8 @@ Column contract (what core.frame_* and the pages expect):
   DSR: DATE SITE PARTY DIVISION SECTION DEPARTMENT QTY VALUE COST RSPVALUE LINES
   GRC: ... + RECEIVE_NO, VALUE = RATE*QTY, RSPVALUE, MRPVALUE
   DCO: ... + REMARK STATUS (SITE = receiving entity), VALUE = Rate*QTY, RSPVALUE
-  SMR: SITE PARTY DIVISION SECTION DEPARTMENT AGE QTY VALUE(cost) MRPVALUE LINES SNAPSHOT
+  SMR: SITE PARTY DIVISION SECTION DEPARTMENT AGE QTY VALUE(cost) MRPVALUE AGEQTY AGEDAYS LINES SNAPSHOT
+       (AGEDAYS / AGEQTY = qty-weighted average days since last inward)
 LINES = number of barcode-level rows folded into each analysis row.
 """
 import pandas as pd
@@ -106,10 +107,15 @@ def _stock(raw):
     age = (snap - inward).dt.days
     bucket = pd.cut(age, AGE_BINS, labels=AGE_LABELS).astype(object).fillna(NO_DATE)
     qty = _num(raw, "CLOSING")
+    # exact age kept as sums so a page can show the average age in DAYS (= AGEDAYS / AGEQTY):
+    # only rows that have a last-inward date and positive stock count
+    w = qty.where(inward.notna() & (qty > 0), 0.0)
     df = pd.DataFrame({"SITE": _txt(raw["SITE NAME"], "UNKNOWN"), **_cats(raw), "AGE": _txt(bucket, NO_DATE),
-                       "QTY": qty, "VALUE": _num(raw, "COST PRICE") * qty, "MRPVALUE": _num(raw, "MRP") * qty})
+                       "QTY": qty, "VALUE": _num(raw, "COST PRICE") * qty, "MRPVALUE": _num(raw, "MRP") * qty,
+                       "AGEQTY": w, "AGEDAYS": age.fillna(0).clip(lower=0).astype("float64") * w})
     df = df[df["QTY"] != 0]                                  # same rows the Items tab keeps
-    out = _group(df, ["SITE", "PARTY", "DIVISION", "SECTION", "DEPARTMENT", "AGE"], ["QTY", "VALUE", "MRPVALUE"])
+    out = _group(df, ["SITE", "PARTY", "DIVISION", "SECTION", "DEPARTMENT", "AGE"],
+                 ["QTY", "VALUE", "MRPVALUE", "AGEQTY", "AGEDAYS"])
     out["SNAPSHOT"] = snap
     return out
 
