@@ -131,15 +131,14 @@ def kpi_row(ov: dict, value_label: str, qty_label: str, entity_label: str, entit
         gh += kpi_growth_html(g_ly, "vs LY")
     if g_lp is not None:
         gh += kpi_growth_html(g_lp, ov["lp_label"] or "vs prev")
-    c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        kpi_card(value_label, fmt(t["VALUE"]), f'{ov["start"]:%d %b} – {ov["end"]:%d %b %Y}', "#1a2024", gh)
-    with c2:
-        kpi_card(qty_label, fmt_qty(t["QTY"]), f'{t["LINES"]:,} lines', "#4c6b8a")
-    with c3:
-        kpi_card("Avg / day", fmt(ov["avg_day"]), f'{ov["days"]} day(s)', "#c08a3e")
-    with c4:
-        kpi_card(entity_label, f"{entity_count:,}", "active in period", "#6a9b5e")
+    # one card below the other (full width), not four side by side
+    kpi_card(value_label, fmt(t["VALUE"]), f'{ov["start"]:%d %b} – {ov["end"]:%d %b %Y}', "#1a2024", gh)
+    spacer(6)
+    kpi_card(qty_label, fmt_qty(t["QTY"]), f'{t["LINES"]:,} lines', "#4c6b8a")
+    spacer(6)
+    kpi_card("Avg / day", fmt(ov["avg_day"]), f'{ov["days"]} day(s)', "#c08a3e")
+    spacer(6)
+    kpi_card(entity_label, f"{entity_count:,}", "active in period", "#6a9b5e")
 
 
 def _overview_body(ov: dict, title: str, trend_kind: str, *, entity_col: str, entity_label: str,
@@ -299,14 +298,12 @@ def festival_overview(df: pd.DataFrame, key: str, *, entity_col: str, entity_lab
         return cur
     t = core.totals(cur)
     g = core.growth(t["VALUE"], core.totals(prev)["VALUE"]) if (prev is not None and not prev.empty) else None
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        kpi_card(f"{name} {year}", fmt(t["VALUE"]), f"{s:%d %b} – {e:%d %b}", "#1a2024",
-                 kpi_growth_html(g, f"vs {name} {year-1}"))
-    with c2:
-        kpi_card(qty_label, fmt_qty(t["QTY"]), f'{t["LINES"]:,} lines', "#4c6b8a")
-    with c3:
-        kpi_card(entity_label + "s", f"{cur[entity_col].nunique():,}", "active", "#6a9b5e")
+    kpi_card(f"{name} {year}", fmt(t["VALUE"]), f"{s:%d %b} – {e:%d %b}", "#1a2024",
+             kpi_growth_html(g, f"vs {name} {year-1}"))
+    spacer(6)
+    kpi_card(qty_label, fmt_qty(t["QTY"]), f'{t["LINES"]:,} lines', "#4c6b8a")
+    spacer(6)
+    kpi_card(entity_label + "s", f"{cur[entity_col].nunique():,}", "active", "#6a9b5e")
     spacer(8)
     top_bottom_panels(cur, entity_col, entity_label, n)
     spacer(8)
