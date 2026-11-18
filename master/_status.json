@@ -195,15 +195,15 @@
     }
   },
   "SMR": {
-    "version": "2026-11-18T09:04:15.412714",
-    "rows": 520597,
+    "version": "2026-11-18T10:05:29.590940",
+    "rows": 520596,
     "min_date": "2026-11-18",
     "max_date": "2026-11-18",
-    "last_upload": "18 Nov 2026 09:04 AM",
+    "last_upload": "18 Nov 2026 10:05 AM",
     "uploaded_by": "nawaz",
     "parts": {
       "current": {
-        "rows": 520597,
+        "rows": 520596,
         "min": "2026-11-18",
         "max": "2026-11-18"
       }
