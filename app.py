@@ -35,8 +35,10 @@ if not auth_manager.restore_session():
 
 import data_access as da
 from views import purchase, dispatch, sale, stock, upload, admin
+
 ROUTES = {"01": purchase.render, "02": dispatch.render, "03": sale.render,
           "04": stock.render, "05": upload.render, "06": admin.render}
+
 status = da.status()
 latest = [pd.Timestamp(v["max_date"]) for v in status.values() if v.get("max_date")]
 as_of = max(latest) if latest else None
@@ -45,10 +47,6 @@ R(f"""<div class="appbar">
 <div><span class="crumb">{esc(config.BRAND_NAME)}</span><b>{esc(config.APP_SUBTITLE)}</b></div>
 <div style="color:#7d8a92">{('DATA AS OF ' + as_of.strftime('%d-%b-%Y').upper()) if as_of is not None else 'NO DATA YET'}</div>
 </div>""")
-
-for _problem in da.problems():
-    st.error(f"Could not open data — {_problem}. If the barcode-level files were loaded before the party column "
-             "was added, re-run convert_historical.py (or re-upload the files).")
 
 pages = visible_pages()
 with st.sidebar:
@@ -62,17 +60,17 @@ with st.sidebar:
     st.info(f"**{st.session_state.get('username', '—')}**\n\n{st.session_state.get('role', '')}")
     labels = [lab for _, lab in pages]
     choice = st.radio("Navigation", labels, label_visibility="visible")
+    if st.button("🔄 Refresh data", width="stretch", help="Clears all caches and reloads the latest data"):
+        da.clear_caches()
+        st.cache_data.clear()
+        st.cache_resource.clear()
+        st.rerun()
     if st.button("Sign out", width="stretch"):
         auth_manager.logout()
         st.rerun()
 
 if not pages:
-    st.error(f"No pages available for role '{st.session_state.get('role')}'. "
-             "Sign out and log in again, or check this user's role in Admin → Users.")
-    if st.button("Sign out"):
-        auth_manager.logout()
-        st.rerun()
+    st.warning("No pages are available for your role. Please sign out and log in again.")
     st.stop()
-    
 code = next(c for c, lab in pages if lab == choice)
 ROUTES[code]()
