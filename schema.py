@@ -116,11 +116,12 @@ REPORTS = {
             "STYLE CODE": ["STYLE", "STYLE CODE"],
             "BRAND": ["BRAND"],
             "PARTY": ["SUBCATEGORY", "SUB CATEGORY"],
+            "SIZE": ["SIZE"],
         },
         "required": ["SITE NAME", "BARCODE", "DIVISION", "SECTION", "DEPARTMENT",
                      "MRP", "COST PRICE", "CLOSING", "PARTY"],
         "key_cols": ["SITE NAME", "BARCODE"],
-        "text_cols": ["BARCODE", "STYLE CODE", "BRAND", "PARTY"],
+        "text_cols": ["BARCODE", "STYLE CODE", "BRAND", "PARTY", "SIZE"],
         "numeric_cols": ["MRP", "RSP", "COST PRICE", "CLOSING"],
     },
 }

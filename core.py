@@ -366,6 +366,7 @@ def weekday_table(df: pd.DataFrame) -> pd.DataFrame:
 
 # ── analysis tables -> page frames ────────────────────────────────────────────
 def _cats(f: pd.DataFrame, cols) -> pd.DataFrame:
+    f = f.copy()
     for c in cols:
         if c in f.columns:
             f[c] = f[c].astype("category")
@@ -373,6 +374,7 @@ def _cats(f: pd.DataFrame, cols) -> pd.DataFrame:
 
 
 def _nums(f: pd.DataFrame, cols) -> pd.DataFrame:
+    f = f.copy()
     for c in cols:
         if c in f.columns:
             f[c] = f[c].astype("float32")
@@ -485,7 +487,7 @@ def items_stock(raw: pd.DataFrame, reg) -> pd.DataFrame:
         "DIVISION": raw["DIVISION"], "SECTION": raw["SECTION"], "DEPARTMENT": raw["DEPARTMENT"],
         "BARCODE": raw["BARCODE"], "MRP": raw["MRP"], "QTY": raw["CLOSING"],
         "VALUE": raw["COST PRICE"] * raw["CLOSING"]})
-    for c in ("STYLE CODE", "BRAND"):
+    for c in ("STYLE CODE", "BRAND", "SIZE"):
         if c in raw.columns:
             f[c] = raw[c]
-    return _cats(f[f["QTY"] != 0], _CAT + ["BRAND", "STYLE CODE"])
+    return _cats(f[f["QTY"] != 0], _CAT + ["BRAND", "STYLE CODE", "SIZE"])

@@ -21,7 +21,7 @@ ITEM_COLS = {
     "DCO": ["DCO Date", "STORE NAME", "REMARKS", "DCO STATUS", "PARTY", "DIVISION", "SECTION", "DEPARTMENT",
             "Barcode", "Rate", "QTY", "STYLE CODE", "BRAND"],
     "SMR": ["SITE NAME", "PARTY", "DIVISION", "SECTION", "DEPARTMENT", "BARCODE", "MRP", "COST PRICE",
-            "CLOSING", "STYLE CODE", "BRAND"],
+            "CLOSING", "STYLE CODE", "BRAND", "SIZE"],
 }
 
 

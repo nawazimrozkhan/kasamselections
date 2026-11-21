@@ -10,24 +10,34 @@ VALUE_LABEL, QTY_LABEL = "Purchase value", "Purchase qty"
 TABS = ["DAILY", "WTD", "MTD", "YTD", "MONTH", "RANGE", "FESTIVAL", "PARTY-WISE", "TOP VENDORS"]
 
 
-def _party_table(cur: pd.DataFrame, sold: pd.DataFrame, stock: pd.DataFrame) -> pd.DataFrame:
-    g = cur.groupby("PARTY", observed=True).agg(
-        INVOICES=("RECEIVE_NO", "nunique"), QTY=("QTY", "sum"), VALUE=("VALUE", "sum")).reset_index()
-    if sold is not None and not sold.empty and "PARTY" in sold.columns:
-        s = sold.groupby("PARTY", observed=True)["QTY"].sum().rename("SOLD").reset_index()
-        g = g.merge(s, on="PARTY", how="left")
+def _agg(df, cols):
+    """Sum `cols` ({source: output name}) per PARTY (party as plain text so every report merges cleanly)."""
+    out_cols = ["PARTY"] + list(cols.values())
+    if df is None or df.empty or "PARTY" not in df.columns:
+        return pd.DataFrame(columns=out_cols)
+    g = (df.assign(PARTY=df["PARTY"].astype(str)).groupby("PARTY")[list(cols)].sum()
+         .rename(columns=cols).reset_index())
+    return g
+
+
+def _party_table(cur: pd.DataFrame, disp: pd.DataFrame, sold: pd.DataFrame, stock: pd.DataFrame) -> pd.DataFrame:
+    """One row per party: purchased, dispatched, sold, and what is left in stock."""
+    if cur is not None and not cur.empty:
+        p = (cur.assign(PARTY=cur["PARTY"].astype(str)).groupby("PARTY")
+             .agg(INVOICES=("RECEIVE_NO", "nunique"), P_QTY=("QTY", "sum"), P_VAL=("VALUE", "sum")).reset_index())
     else:
-        g["SOLD"] = 0.0
-    if stock is not None and not stock.empty and "PARTY" in stock.columns:
-        k = stock.groupby("PARTY", observed=True)["QTY"].sum().rename("STOCK").reset_index()
-        g = g.merge(k, on="PARTY", how="left")
-    else:
-        g["STOCK"] = 0.0
-    g[["SOLD", "STOCK"]] = g[["SOLD", "STOCK"]].fillna(0.0)
-    denom = g["SOLD"] + g["STOCK"]
-    g["ST"] = (g["SOLD"] / denom * 100).where(denom > 0)
-    g = core.with_share(g.sort_values("VALUE", ascending=False))
-    return g.reset_index(drop=True)
+        p = pd.DataFrame(columns=["PARTY", "INVOICES", "P_QTY", "P_VAL"])
+    g = p
+    for part in (_agg(disp, {"QTY": "D_QTY", "VALUE": "D_VAL"}),
+                 _agg(sold, {"QTY": "S_QTY", "VALUE": "S_VAL"}),
+                 _agg(stock, {"QTY": "STOCK", "VALUE": "STOCK_VAL"})):
+        g = g.merge(part, on="PARTY", how="outer")
+    num = [c for c in g.columns if c != "PARTY"]
+    g[num] = g[num].apply(pd.to_numeric, errors="coerce").fillna(0.0)
+    g = g[(g[["P_QTY", "D_QTY", "S_QTY", "STOCK"]] != 0).any(axis=1)]
+    denom = g["S_QTY"] + g["STOCK"]
+    g["ST"] = (g["S_QTY"] / denom * 100).where(denom > 0)
+    return g.sort_values(["P_VAL", "S_VAL"], ascending=False).reset_index(drop=True)
 
 
 def render():
@@ -63,25 +73,38 @@ def render():
                              value_label=VALUE_LABEL, qty_label=QTY_LABEL, anchor=anchor)
 
     elif sel == "PARTY-WISE":
-        ph("PARTY-WISE PURCHASE REPORT", "purchase vs sale vs stock per party", "")
+        ph("PARTY-WISE REPORT", "kitna purchase · kitna dispatch · kitna sale · kitna stock bacha — party ke hisaab se", "")
         pick = st.radio("Period", ["All time", "DAILY", "WTD", "MTD", "YTD"], horizontal=True, key="pur_pp")
+        disp_f = ctl.apply_to(da.dispatch())
         if pick == "All time":
-            cur, cur_sale = df, sale_f
+            cur, cur_disp, cur_sale = df, disp_f, sale_f
         else:
             s, e = core.period_bounds(anchor, pick)
-            cur, cur_sale = core.slice_dates(df, s, e), core.slice_dates(sale_f, s, e)
-        if cur.empty:
-            st.info("No purchases in this period.")
+            cur, cur_disp, cur_sale = (core.slice_dates(x, s, e) for x in (df, disp_f, sale_f))
+        g = _party_table(cur, cur_disp, cur_sale, stock_f)
+        if g.empty:
+            st.info("No purchase / dispatch / sale / stock for this period.")
         else:
-            g = _party_table(cur, cur_sale, stock_f)
+            # one card below the other
+            kpi_card("Purchased", fmt(g["P_VAL"].sum()), f'{fmt_qty(g["P_QTY"].sum())} units', "#1a2024")
+            spacer(6)
+            kpi_card("Dispatched", fmt(g["D_VAL"].sum()), f'{fmt_qty(g["D_QTY"].sum())} units', "#4c6b8a")
+            spacer(6)
+            kpi_card("Sold", fmt(g["S_VAL"].sum()), f'{fmt_qty(g["S_QTY"].sum())} units', "#008060")
+            spacer(6)
+            kpi_card("Stock left", fmt(g["STOCK_VAL"].sum()), f'{fmt_qty(g["STOCK"].sum())} units · at cost', "#c08a3e")
+            spacer(8)
             panel(f"{len(g)} parties", html_table(g, [
                 ("#", "#", "rank"), ("Party", "PARTY", "text"), ("Invoices", "INVOICES", "qty"),
-                ("Purchase qty", "QTY", "qty"), ("Purchase value", "VALUE", "money"),
-                ("Share", "SHARE", "share"), ("Sold qty", "SOLD", "qty"),
-                ("Stock now", "STOCK", "qty"), ("Sell-thru %", "ST", "pct")]))
-            st.caption("Sold = store sale (DSR) of that party's items in the same period · Stock now = current SMR "
-                       "stock, attributed to the party via the barcode's latest purchase · Sell-thru = sold ÷ (sold + stock).")
-            cm.export_buttons({"Party-wise": g.drop(columns=["SHARE"])}, "party_wise_purchase", "pur_pw")
+                ("Purchase qty", "P_QTY", "qty"), ("Purchase value", "P_VAL", "money"),
+                ("Dispatch qty", "D_QTY", "qty"), ("Dispatch value", "D_VAL", "money"),
+                ("Sold qty", "S_QTY", "qty"), ("Net sale", "S_VAL", "money"),
+                ("Stock qty", "STOCK", "qty"), ("Stock at cost", "STOCK_VAL", "money"),
+                ("Sell-thru %", "ST", "pct")]))
+            st.caption("Purchase = goods inward (GRC, at rate) · Dispatch = warehouse → stores (DCO, at rate) · "
+                       "Sold = store sale (DSR, net) · Stock = current SMR stock at cost (a snapshot, not limited to the period) · "
+                       "Sell-thru = sold ÷ (sold + stock).")
+            cm.export_buttons({"Party-wise": g}, "party_wise_report", "pur_pw")
 
     elif sel == "TOP VENDORS":
         ph("TOP VENDORS", f"Top {max(n, 5)} by purchase value and by sale contribution", "")
