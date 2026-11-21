@@ -34,18 +34,6 @@ def _data_tab():
                     masterstore.restore_backup(r, pick)
                     da.clear_caches()
                     st.success("Restored. (The file it replaced was backed up first.)")
-    st.markdown("**Analysis tables** (the small summaries every page reads)")
-    st.caption("They are rebuilt automatically on every upload. Use this only after loading barcode-level data "
-               "some other way (e.g. convert_historical.py --local) or if a page says a table is missing.")
-    if st.button("Rebuild analysis tables from barcode-level history"):
-        bar = st.progress(0.0, text="Starting…")
-        reports = list(config.REPORT_TITLES)
-        for i, r in enumerate(reports):
-            masterstore.rebuild_analysis(r, progress=lambda f, label, i=i: bar.progress(
-                (i + f) / len(reports), text=f"Building {label}"))
-        da.clear_caches()
-        bar.progress(1.0, text="Done")
-        st.success("Analysis tables rebuilt.")
     if st.button("Refresh caches"):
         da.clear_caches()
         st.success("Caches cleared.")
@@ -104,6 +92,17 @@ def _users_tab():
                                store_code=store or None, cluster=cluster or None, email=email or None)
                 st.success("Saved.")
                 st.rerun()
+        with st.expander("Change username"):
+            new_name = st.text_input("New username", key="eu_newname")
+            if st.button("Rename user", key="eu_rename"):
+                err = db.rename_user(who, new_name)
+                if err:
+                    st.error(err)
+                else:
+                    if who == st.session_state.get("username"):
+                        st.session_state["username"] = new_name.strip().lower()
+                    st.success(f"'{who}' is now '{new_name.strip().lower()}'. Password and role are unchanged.")
+                    st.rerun()
         with st.expander("Reset password / delete"):
             npw = st.text_input("New password", type="password", key="eu_pw")
             if st.button("Reset password"):
@@ -127,8 +126,7 @@ def _stores_tab():
             d = getter()
             if not d.empty and "STORE" in d.columns:
                 names |= {str(s) for s in d["STORE"].dropna().unique()}
-        rows = [{"store_code": n, "store_name": n} for n in sorted(names)
-                if not core.is_warehouse(n) and n not in core.NON_STORE and not n.startswith("EXHIBITION")]
+        rows = [{"store_code": n, "store_name": n} for n in sorted(names) if not core.is_warehouse(n)]
         added = db.add_stores(rows)
         st.success(f"{added} new store(s) added, {len(rows) - added} already existed.")
     stores = db.list_stores()

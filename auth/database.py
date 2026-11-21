@@ -54,6 +54,21 @@ def update_user(username: str, **fields):
         _t("users").update(fields).eq("username", username.strip().lower()).execute()
 
 
+def rename_user(old: str, new: str):
+    """Change a username everywhere (users, live sessions, login history). Returns an error string or None."""
+    old, new = old.strip().lower(), new.strip().lower()
+    if not new:
+        return "New username is required."
+    if new == old:
+        return "That is already the username."
+    if get_user(new):
+        return "That username already exists."
+    _t("users").update({"username": new}).eq("username", old).execute()
+    _t("sessions").update({"username": new}).eq("username", old).execute()
+    _t("login_logs").update({"username": new}).eq("username", old).execute()
+    return None
+
+
 def delete_user(username: str):
     _t("users").delete().eq("username", username.strip().lower()).execute()
     _t("sessions").delete().eq("username", username.strip().lower()).execute()
