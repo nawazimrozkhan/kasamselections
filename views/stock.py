@@ -1,3 +1,5 @@
+import re
+
 import pandas as pd
 import streamlit as st
 
@@ -9,6 +11,15 @@ from views import common as cm
 TABS = ["OVERVIEW", "FAST MOVING", "SLOW MOVING", "DEAD STOCK", "PARTY-WISE", "AGEING", "ITEMS"]
 AGE_ORDER = ["0–30", "31–60", "61–90", "91–180", "181–365", "365+", "No date"]
 AGED_BUCKETS = ["181–365", "365+"]          # "aged" = last inward more than 180 days ago
+_SIZE_ORDER = ["XXS", "XS", "S", "M", "L", "XL", "XXL", "3XL", "4XL", "FREE", "FREE SIZE"]
+
+
+def _size_key(s):
+    t = str(s).strip().upper()
+    if t in _SIZE_ORDER:
+        return (1, _SIZE_ORDER.index(t), t)
+    m = re.match(r"^(\d+(?:\.\d+)?)", t)
+    return (0, float(m.group(1)), t) if m else (2, 0, t)
 
 
 def _movement(ctl, df, by, days):
@@ -171,13 +182,46 @@ def render():
         cm.export_buttons({sel.title(): t}, f"stock_{sel.lower().replace(' ', '_')}", "stk_mv")
 
     elif sel == "PARTY-WISE":
-        ph("PARTY-WISE STOCK", "party = the item's SUB CATEGORY", "")
-        g = core.with_share(core.group_totals(df, "PARTY"))
-        g["PARTY"] = g["PARTY"].astype(str)
-        panel(f"{len(g)} parties", html_table(g, [("#", "#", "rank"), ("Party", "PARTY", "text"),
-                                                   ("Stock qty", "QTY", "qty"), ("Value at cost", "VALUE", "money"),
-                                                   ("Share", "SHARE", "share")]))
-        st.download_button("Download party stock (CSV)", g.drop(columns=["SHARE"]).to_csv(index=False).encode(),
+        ph("PARTY-WISE STOCK", "party → stores (department-wise pcs) → pick a store for size-wise pcs", "")
+        d0 = pd.DataFrame({"PARTY": df["PARTY"].astype(str), "STORE": df["STORE"].astype(str),
+                           "DEPARTMENT": df["DEPARTMENT"].astype(str), "QTY": df["QTY"].astype(float)})
+        tot = d0.groupby("PARTY")["QTY"].sum().sort_values(ascending=False)
+        q = st.text_input("Search party", key="stk_pw_q")
+        if q:
+            tot = tot[tot.index.str.contains(q.strip(), case=False, na=False)]
+        st.caption(f"{len(tot)} parties" + (" — showing top 50 by stock (use search for others)" if len(tot) > 50 else ""))
+        tot = tot.head(50)
+        by_party = {p: g for p, g in d0[d0["PARTY"].isin(tot.index)].groupby("PARTY")}
+        for i, (party, qty) in enumerate(tot.items()):
+            with st.expander(f"{party} — {fmt_qty(qty)} pcs"):
+                g = by_party[party]
+                pv = g.pivot_table(index="STORE", columns="DEPARTMENT", values="QTY", aggfunc="sum", fill_value=0)
+                pv = pv[pv.sum(axis=1) != 0]
+                pv = pv[pv.sum().sort_values(ascending=False).index]
+                pv["TOTAL"] = pv.sum(axis=1)
+                pv = pv.sort_values("TOTAL", ascending=False)
+                st.markdown(f"**Stores · department-wise pcs** ({len(pv)} stores)")
+                st.markdown(heat_table(pv, money=False), unsafe_allow_html=True)
+                pick = st.selectbox("Store → size-wise pcs", ["—"] + pv.index.tolist(), key=f"stk_pw_store_{i}")
+                if pick != "—":
+                    it = da.items("SMR")
+                    if it is None or it.empty or "SIZE" not in it.columns:
+                        st.info("No SIZE data yet. Reload the SMR (python convert_historical.py --local, or re-upload SOH).")
+                    else:
+                        x = it[(it["PARTY"].astype(str) == party) & (it["STORE"].astype(str) == pick)]
+                        if x.empty:
+                            st.info("No stock for this party in this store.")
+                        else:
+                            x = pd.DataFrame({"SIZE": x["SIZE"].astype(str).fillna("—"),
+                                              "DEPARTMENT": x["DEPARTMENT"].astype(str), "QTY": x["QTY"].astype(float)})
+                            sp = x.pivot_table(index="SIZE", columns="DEPARTMENT", values="QTY", aggfunc="sum", fill_value=0)
+                            sp = sp.reindex(sorted(sp.index, key=_size_key))
+                            sp["TOTAL"] = sp.sum(axis=1)
+                            st.markdown(f"**{pick} · size-wise pcs**")
+                            st.markdown(heat_table(sp, money=False), unsafe_allow_html=True)
+        g_all = core.with_share(core.group_totals(df, "PARTY"))
+        g_all["PARTY"] = g_all["PARTY"].astype(str)
+        st.download_button("Download party stock (CSV)", g_all.drop(columns=["SHARE"]).to_csv(index=False).encode(),
                            "party_stock.csv", "text/csv")
 
     elif sel == "AGEING":
