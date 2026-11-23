@@ -182,43 +182,64 @@ def render():
         cm.export_buttons({sel.title(): t}, f"stock_{sel.lower().replace(' ', '_')}", "stk_mv")
 
     elif sel == "PARTY-WISE":
-        ph("PARTY-WISE STOCK", "party → stores (department-wise pcs) → pick a store for size-wise pcs", "")
-        d0 = pd.DataFrame({"PARTY": df["PARTY"].astype(str), "STORE": df["STORE"].astype(str),
-                           "DEPARTMENT": df["DEPARTMENT"].astype(str), "QTY": df["QTY"].astype(float)})
-        tot = d0.groupby("PARTY")["QTY"].sum().sort_values(ascending=False)
+        ph("PARTY-WISE STOCK", "party → size-wise and design-wise pcs → pick size / design to see stores", "")
+        tot = df.assign(PARTY=df["PARTY"].astype(str)).groupby("PARTY")["QTY"].sum().sort_values(ascending=False)
         q = st.text_input("Search party", key="stk_pw_q")
         if q:
             tot = tot[tot.index.str.contains(q.strip(), case=False, na=False)]
         st.caption(f"{len(tot)} parties" + (" — showing top 50 by stock (use search for others)" if len(tot) > 50 else ""))
         tot = tot.head(50)
-        by_party = {p: g for p, g in d0[d0["PARTY"].isin(tot.index)].groupby("PARTY")}
+        it = da.items("SMR")
+        has_detail = it is not None and not it.empty and "SIZE" in it.columns and "STYLE CODE" in it.columns
+        by_party = {}
+        if has_detail:
+            it = it.assign(PARTY=it["PARTY"].astype(str), STORE=it["STORE"].astype(str),
+                           SIZE=it["SIZE"].astype(str), **{"STYLE CODE": it["STYLE CODE"].astype(str)})
+            by_party = {p: g for p, g in it[it["PARTY"].isin(tot.index)].groupby("PARTY")}
         for i, (party, qty) in enumerate(tot.items()):
             with st.expander(f"{party} — {fmt_qty(qty)} pcs"):
-                g = by_party[party]
-                pv = g.pivot_table(index="STORE", columns="DEPARTMENT", values="QTY", aggfunc="sum", fill_value=0)
-                pv = pv[pv.sum(axis=1) != 0]
-                pv = pv[pv.sum().sort_values(ascending=False).index]
+                if not has_detail:
+                    st.info("No SIZE / design data yet. Re-upload the latest SOH file (Upload → SMR).")
+                    continue
+                g = by_party.get(party)
+                if g is None or g.empty:
+                    st.info("No stock for this party.")
+                    continue
+                by_size = g.groupby("SIZE")["QTY"].sum()
+                by_size = by_size.reindex(sorted(by_size.index, key=_size_key)).reset_index()
+                by_design = g.groupby("STYLE CODE")["QTY"].sum().sort_values(ascending=False).reset_index()
+                c1, c2 = st.columns(2)
+                c1.markdown("**Size-wise pcs**")
+                c1.dataframe(by_size.rename(columns={"QTY": "PCS"}), hide_index=True, width="stretch")
+                c2.markdown(f"**Design-wise pcs** ({len(by_design)} designs)")
+                c2.dataframe(by_design.rename(columns={"QTY": "PCS"}), hide_index=True, width="stretch", height=250)
+                s1, s2 = st.columns(2)
+                size_pick = s1.selectbox("Size", ["All"] + by_size["SIZE"].tolist(), key=f"stk_pw_size_{i}")
+                d_opts = {r["STYLE CODE"]: f"{r['STYLE CODE']}  ({fmt_qty(r['QTY'])})" for _, r in by_design.iterrows()}
+                design_pick = s2.selectbox("Design", ["All"] + list(d_opts), key=f"stk_pw_design_{i}",
+                                           format_func=lambda k, d=d_opts: "All" if k == "All" else d[k])
+                if size_pick == "All" and design_pick == "All":
+                    st.caption("Pick a size and/or a design to see which stores have it.")
+                    continue
+                x = g
+                if size_pick != "All":
+                    x = x[x["SIZE"] == size_pick]
+                if design_pick != "All":
+                    x = x[x["STYLE CODE"] == design_pick]
+                if x.empty:
+                    st.info("No stock for this combination.")
+                    continue
+                label = " · ".join(v for v in (None if size_pick == "All" else f"size {size_pick}",
+                                               None if design_pick == "All" else f"design {design_pick}") if v)
+                if size_pick == "All":
+                    pv = x.pivot_table(index="STORE", columns="SIZE", values="QTY", aggfunc="sum", fill_value=0)
+                    pv = pv[sorted(pv.columns, key=_size_key)]
+                else:
+                    pv = x.groupby("STORE")["QTY"].sum().to_frame("PCS")
                 pv["TOTAL"] = pv.sum(axis=1)
-                pv = pv.sort_values("TOTAL", ascending=False)
-                st.markdown(f"**Stores · department-wise pcs** ({len(pv)} stores)")
+                pv = pv[pv["TOTAL"] != 0].sort_values("TOTAL", ascending=False)
+                st.markdown(f"**Stores with {label}** — {len(pv)} stores, {fmt_qty(pv['TOTAL'].sum())} pcs")
                 st.markdown(heat_table(pv, money=False), unsafe_allow_html=True)
-                pick = st.selectbox("Store → size-wise pcs", ["—"] + pv.index.tolist(), key=f"stk_pw_store_{i}")
-                if pick != "—":
-                    it = da.items("SMR")
-                    if it is None or it.empty or "SIZE" not in it.columns:
-                        st.info("No SIZE data yet. Reload the SMR (python convert_historical.py --local, or re-upload SOH).")
-                    else:
-                        x = it[(it["PARTY"].astype(str) == party) & (it["STORE"].astype(str) == pick)]
-                        if x.empty:
-                            st.info("No stock for this party in this store.")
-                        else:
-                            x = pd.DataFrame({"SIZE": x["SIZE"].astype(str).fillna("—"),
-                                              "DEPARTMENT": x["DEPARTMENT"].astype(str), "QTY": x["QTY"].astype(float)})
-                            sp = x.pivot_table(index="SIZE", columns="DEPARTMENT", values="QTY", aggfunc="sum", fill_value=0)
-                            sp = sp.reindex(sorted(sp.index, key=_size_key))
-                            sp["TOTAL"] = sp.sum(axis=1)
-                            st.markdown(f"**{pick} · size-wise pcs**")
-                            st.markdown(heat_table(sp, money=False), unsafe_allow_html=True)
         g_all = core.with_share(core.group_totals(df, "PARTY"))
         g_all["PARTY"] = g_all["PARTY"].astype(str)
         st.download_button("Download party stock (CSV)", g_all.drop(columns=["SHARE"]).to_csv(index=False).encode(),
