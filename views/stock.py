@@ -214,12 +214,14 @@ def render():
                 c2.markdown(f"**Design-wise pcs** ({len(by_design)} designs)")
                 c2.dataframe(by_design.rename(columns={"QTY": "PCS"}), hide_index=True, width="stretch", height=250)
                 s1, s2 = st.columns(2)
-                size_pick = s1.selectbox("Size", ["All"] + by_size["SIZE"].tolist(), key=f"stk_pw_size_{i}")
+                s_opts = {r["SIZE"]: f"{r['SIZE']}  ({fmt_qty(r['QTY'])})" for _, r in by_size.iterrows()}
+                size_pick = s1.selectbox("Size", ["All"] + list(s_opts), key=f"stk_pw_size_{i}",
+                                         format_func=lambda k, d=s_opts: "All" if k == "All" else d[k])
                 d_opts = {r["STYLE CODE"]: f"{r['STYLE CODE']}  ({fmt_qty(r['QTY'])})" for _, r in by_design.iterrows()}
                 design_pick = s2.selectbox("Design", ["All"] + list(d_opts), key=f"stk_pw_design_{i}",
                                            format_func=lambda k, d=d_opts: "All" if k == "All" else d[k])
                 if size_pick == "All" and design_pick == "All":
-                    st.caption("Pick a size and/or a design to see which stores have it.")
+                    st.caption("Pick a size and/or a design to see the breakdown and which stores have it.")
                     continue
                 x = g
                 if size_pick != "All":
@@ -231,15 +233,34 @@ def render():
                     continue
                 label = " · ".join(v for v in (None if size_pick == "All" else f"size {size_pick}",
                                                None if design_pick == "All" else f"design {design_pick}") if v)
-                if size_pick == "All":
+                grand = float(x["QTY"].sum())
+                st.markdown(f"**{label}** — grand total **{fmt_qty(grand)} pcs** in {x['STORE'].nunique()} stores")
+
+                def _with_total(t):
+                    t = t.copy()
+                    t.loc["GRAND TOTAL"] = t.sum()
+                    return t
+
+                if design_pick != "All" and size_pick == "All":
+                    # design picked → size-wise pcs of that design, then stores x size
+                    sz = x.groupby("SIZE")["QTY"].sum()
+                    sz = sz.reindex(sorted(sz.index, key=_size_key)).to_frame("PCS")
+                    st.markdown(f"**Design {design_pick} · size-wise pcs**")
+                    st.markdown(heat_table(_with_total(sz), money=False), unsafe_allow_html=True)
                     pv = x.pivot_table(index="STORE", columns="SIZE", values="QTY", aggfunc="sum", fill_value=0)
                     pv = pv[sorted(pv.columns, key=_size_key)]
+                elif size_pick != "All" and design_pick == "All":
+                    # size picked → design numbers in that size, then stores
+                    dz = x.groupby("STYLE CODE")["QTY"].sum().sort_values(ascending=False).to_frame("PCS")
+                    st.markdown(f"**Size {size_pick} · design-wise pcs** ({len(dz)} designs)")
+                    st.markdown(heat_table(_with_total(dz), money=False), unsafe_allow_html=True)
+                    pv = x.groupby("STORE")["QTY"].sum().to_frame("PCS")
                 else:
                     pv = x.groupby("STORE")["QTY"].sum().to_frame("PCS")
                 pv["TOTAL"] = pv.sum(axis=1)
                 pv = pv[pv["TOTAL"] != 0].sort_values("TOTAL", ascending=False)
-                st.markdown(f"**Stores with {label}** — {len(pv)} stores, {fmt_qty(pv['TOTAL'].sum())} pcs")
-                st.markdown(heat_table(pv, money=False), unsafe_allow_html=True)
+                st.markdown(f"**Stores with {label}** — {len(pv)} stores")
+                st.markdown(heat_table(_with_total(pv), money=False), unsafe_allow_html=True)
         g_all = core.with_share(core.group_totals(df, "PARTY"))
         g_all["PARTY"] = g_all["PARTY"].astype(str)
         st.download_button("Download party stock (CSV)", g_all.drop(columns=["SHARE"]).to_csv(index=False).encode(),
