@@ -57,7 +57,7 @@ with st.sidebar:
       + "".join(f'<div class="nav-note">{esc(r)}: {esc(status.get(r, {}).get("last_upload", "—"))}</div>'
                 for r in ("DSR", "GRC", "DCO", "SMR"))
       + '</div><hr style="border:none;border-top:1px solid #d3d9dc;margin-bottom:10px">')
-    st.info(f"**{st.session_state.get('username', '—')}**\n\n{st.session_state.get('role', '')}")
+    st.info(f"**{str(st.session_state.get('username', '—')).title()}**\n\n{st.session_state.get('role', '')}")
     labels = [lab for _, lab in pages]
     choice = st.radio("Navigation", labels, label_visibility="visible")
     if st.button("🔄 Refresh data", width="stretch", help="Clears all caches and reloads the latest data"):

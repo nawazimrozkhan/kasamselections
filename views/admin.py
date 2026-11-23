@@ -43,6 +43,7 @@ def _users_tab():
     users = db.list_users()
     df = pd.DataFrame(users)
     if not df.empty:
+        df["username"] = df["username"].astype(str).str.title()
         show = df[["username", "role", "store_code", "cluster", "email", "is_active", "page_access"]].copy()
         show["page_access"] = show["page_access"].apply(lambda x: ", ".join(x or []))
         st.dataframe(show, width="stretch", hide_index=True)
@@ -72,7 +73,7 @@ def _users_tab():
     if users:
         st.markdown("**Edit user**")
         names = [x["username"] for x in users]
-        who = st.selectbox("User", names, key="edit_user")
+        who = st.selectbox("User", names, key="edit_user", format_func=lambda n: str(n).title())
         cur = next(x for x in users if x["username"] == who)
         c1, c2, c3 = st.columns(3)
         role = c1.selectbox("Role", config.ROLES, index=config.ROLES.index(cur["role"]) if cur["role"] in config.ROLES else 0, key="eu_role")
