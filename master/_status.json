@@ -65,11 +65,11 @@
     }
   },
   "GRC": {
-    "version": "2026-11-26T05:39:54.874539",
+    "version": "2026-11-26T05:41:08.377422",
     "rows": 327960,
     "min_date": "2026-01-01",
     "max_date": "2026-11-25",
-    "last_upload": "26 Nov 2026 05:39 AM",
+    "last_upload": "26 Nov 2026 05:41 AM",
     "uploaded_by": "sales_update",
     "parts": {
       "2026-01": {
