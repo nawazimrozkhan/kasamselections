@@ -1,10 +1,10 @@
 {
   "DSR": {
-    "version": "2026-12-02T05:13:35.141729",
+    "version": "2026-12-02T05:14:00.415768",
     "rows": 3380892,
     "min_date": "2026-01-01",
     "max_date": "2026-12-02",
-    "last_upload": "02 Dec 2026 05:13 AM",
+    "last_upload": "02 Dec 2026 05:14 AM",
     "uploaded_by": "sales_update",
     "parts": {
       "2026-01": {
