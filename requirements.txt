@@ -1,6 +1,6 @@
 streamlit>=1.50
 pandas>=2.2
-pyarrow>=15
+pyarrow<25
 openpyxl>=3.1
 requests>=2.31
 supabase>=2.4
