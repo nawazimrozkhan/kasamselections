@@ -12,7 +12,7 @@ months stay frozen byte-for-byte, and no single file ever approaches GitHub's
 100 MB file limit.
 """
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
@@ -23,6 +23,7 @@ from ingest import (bytes_to_df, df_to_bytes, merge_with_master, plan_merge)
 from schema import REPORTS
 
 _ANALYSIS_DIR = getattr(config, "ANALYSIS_DIR", "analysis")
+IST = timezone(timedelta(hours=5, minutes=30))     # the server clock is UTC
 
 
 # -- paths --------------------------------------------------------------------
@@ -185,7 +186,7 @@ def commit_upload(prepared: dict, uploaded_by: str = "") -> dict:
     """Backup each existing month file, write the merged one (+ its analysis table), update status."""
     report = prepared["report"]
     spec = REPORTS[report]
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    stamp = datetime.now(IST).strftime("%Y%m%d_%H%M%S")
     written = []
     written_info = {}
     analysis_errors = []
@@ -230,7 +231,7 @@ def commit_upload(prepared: dict, uploaded_by: str = "") -> dict:
         "rows": int(sum(v["rows"] for v in old_parts.values())),
         "min_date": min(mins) if mins else None,
         "max_date": max(maxs) if maxs else None,
-        "last_upload": datetime.now().strftime("%d %b %Y %I:%M %p"),
+        "last_upload": datetime.now(IST).strftime("%d %b %Y %I:%M %p"),
         "uploaded_by": uploaded_by,
         "parts": old_parts,
     }
@@ -252,7 +253,7 @@ def restore_backup(report: str, backup_name: str):
         raise FileNotFoundError(backup_name)
     cur = storage.read(_part_path(report, part))
     if cur:
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        stamp = datetime.now(IST).strftime("%Y%m%d_%H%M%S")
         storage.write(_backup_path(report, part, stamp), cur, f"backup {report} {part} before restore")
     storage.write(_part_path(report, part), data, f"restore {report} {part} from {backup_name}")
     _try_write_analysis(report, part, bytes_to_df(data))
