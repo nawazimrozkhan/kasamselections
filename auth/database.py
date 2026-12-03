@@ -2,12 +2,17 @@
 auth/database.py — every Supabase call lives here (users, stores, login_logs,
 sessions). Uses the service_role key, so it must only ever run server-side
 (Streamlit does) and the key must stay in secrets, never in the repo.
+
+Times are SAVED in UTC and converted to IST only in the rows returned for display
+(recent_logs, list_sessions).
 """
 from datetime import datetime, timedelta, timezone
 
 import streamlit as st
 
 import config
+
+IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def _now():
@@ -16,6 +21,23 @@ def _now():
 
 def _iso(dt):
     return dt.astimezone(timezone.utc).isoformat() if dt else None
+
+
+def _to_ist(value):
+    if not value:
+        return value
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if dt.tzinfo is None:                      # no timezone stored -> it is UTC
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(IST).strftime("%d-%m-%Y %I:%M %p")
+
+
+def _rows_ist(rows, *cols):
+    for row in rows:
+        for c in cols:
+            if c in row:
+                row[c] = _to_ist(row[c])
+    return rows
 
 
 def configured() -> bool:
@@ -126,7 +148,8 @@ def recent_failures(username: str, minutes: int = 10) -> int:
 
 
 def recent_logs(limit: int = 300):
-    return (_t("login_logs").select("*").order("id", desc=True).limit(limit).execute().data or [])
+    rows = _t("login_logs").select("*").order("id", desc=True).limit(limit).execute().data or []
+    return _rows_ist(rows, "login_time", "logout_time")
 
 
 # ── sessions ──────────────────────────────────────────────────────────────────
@@ -160,4 +183,5 @@ def delete_session(token: str):
 
 def list_sessions():
     _t("sessions").delete().lt("expires", _iso(_now())).execute()      # drop expired
-    return _t("sessions").select("*").order("last_seen", desc=True).execute().data or []
+    rows = _t("sessions").select("*").order("last_seen", desc=True).execute().data or []
+    return _rows_ist(rows, "login_time", "last_seen", "expires")
