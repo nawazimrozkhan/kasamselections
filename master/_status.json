@@ -210,15 +210,15 @@
     }
   },
   "SMR": {
-    "version": "2026-12-08T07:42:48.424811",
-    "rows": 530677,
+    "version": "2026-12-08T09:38:02.220834",
+    "rows": 531852,
     "min_date": "2026-12-08",
     "max_date": "2026-12-08",
-    "last_upload": "08 Dec 2026 01:12 PM",
+    "last_upload": "08 Dec 2026 03:08 PM",
     "uploaded_by": "sales_update",
     "parts": {
       "current": {
-        "rows": 530677,
+        "rows": 531852,
         "min": "2026-12-08",
         "max": "2026-12-08"
       }
