@@ -456,6 +456,23 @@ def items_sale(raw: pd.DataFrame, reg) -> pd.DataFrame:
     return _cats(f, _CAT + ["BRAND", "STYLE CODE"])
 
 
+def items_purchase(raw: pd.DataFrame, reg) -> pd.DataFrame:
+    """Barcode-level goods inward (GRC). VALUE = RATE x QTY, same as the analysis table."""
+    if raw.empty:
+        return raw
+    qty = pd.to_numeric(raw["QTY"], errors="coerce").fillna(0.0)
+    rate = pd.to_numeric(raw["RATE"], errors="coerce").fillna(0.0)
+    f = pd.DataFrame({
+        "DATE": raw["GOOD INWARD DATE"].dt.normalize(),
+        "STORE": canon_col(raw["OWNER SITE NAME"].astype("string").str.strip(), reg),
+        "PARTY": raw["PARTY"], "DIVISION": raw["DIVISION"], "SECTION": raw["SECTION"],
+        "DEPARTMENT": raw["DEPARTMENT"], "BARCODE": raw["BARCODE"], "QTY": qty, "VALUE": rate * qty})
+    for c in ("STYLE CODE", "BRAND", "RECEIVE_NO"):
+        if c in raw.columns:
+            f[c] = raw[c]
+    return _cats(f, _CAT + ["BRAND", "STYLE CODE"])
+
+
 def items_dispatch(raw: pd.DataFrame, reg, pair_map: pd.DataFrame = None) -> pd.DataFrame:
     if raw.empty:
         return raw
@@ -476,7 +493,10 @@ def items_dispatch(raw: pd.DataFrame, reg, pair_map: pd.DataFrame = None) -> pd.
         "QTY": raw["QTY"], "VALUE": raw["Rate"] * raw["QTY"]})
     if "DCO STATUS" in raw.columns:
         f["STATUS"] = raw["DCO STATUS"].values
-    return _cats(f, _CAT + ["STORE", "STATUS"])
+    for c in ("STYLE CODE", "BRAND"):
+        if c in raw.columns:
+            f[c] = raw[c].values
+    return _cats(f, _CAT + ["STORE", "STATUS", "BRAND", "STYLE CODE"])
 
 
 def items_stock(raw: pd.DataFrame, reg) -> pd.DataFrame:

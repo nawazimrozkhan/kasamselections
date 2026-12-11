@@ -16,6 +16,8 @@ from auth.access_control import scope_df
 REPORTS = ("DSR", "GRC", "DCO", "SMR")
 
 ITEM_COLS = {
+    "GRC": ["GOOD INWARD DATE", "OWNER SITE NAME", "PARTY", "DIVISION", "SECTION", "DEPARTMENT", "BARCODE",
+            "RATE", "QTY", "STYLE CODE", "BRAND", "RECEIVE_NO"],
     "DSR": ["BILLDATE", "SITENAME", "PARTY", "DIVISION", "SECTION", "DEPARTMENT", "BARCODE", "RSP",
             "NETQTY", "NETAMT", "STYLE CODE", "BRAND"],
     "DCO": ["DCO Date", "STORE NAME", "REMARKS", "DCO STATUS", "PARTY", "DIVISION", "SECTION", "DEPARTMENT",
@@ -121,7 +123,7 @@ def _items(report: str, start: str, end: str, v_report: str, v_dsr: str, v_smr: 
     raw = masterstore.load_items(report, start or None, end or None, ITEM_COLS[report])
     if report == "DCO":
         return core.items_dispatch(raw, reg, _pair_map(v_report, v_dsr, v_smr, v_grc))
-    return {"DSR": core.items_sale, "SMR": core.items_stock}[report](raw, reg)
+    return {"DSR": core.items_sale, "SMR": core.items_stock, "GRC": core.items_purchase}[report](raw, reg)
 
 
 def items(report: str, start=None, end=None) -> pd.DataFrame:
@@ -129,7 +131,7 @@ def items(report: str, start=None, end=None) -> pd.DataFrame:
     df = _items(report, "" if start is None else pd.Timestamp(start).strftime("%Y-%m-%d"),
                 "" if end is None else pd.Timestamp(end).strftime("%Y-%m-%d"),
                 v[report], v["DSR"], v["SMR"], v["GRC"])
-    return scope_df(df)
+    return df if report == "GRC" else scope_df(df)          # purchase (GRC) is not store-scoped, like purchase()
 
 
 def clear_caches():
