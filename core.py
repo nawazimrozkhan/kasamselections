@@ -372,7 +372,7 @@ _PARTY_WS = re.compile(r"\s+")
 def party_key(name) -> str:
     """One spelling per party: UPPER, '.' and ',' -> space, extra spaces collapsed.
     'ABC PVT. LTD', 'ABC PVT.LTD' and 'abc  pvt ltd' all become 'ABC PVT LTD'."""
-    if name is None or name != name:
+    if name is None or pd.isna(name):
         return "UNMAPPED"
     t = _PARTY_WS.sub(" ", _PARTY_JUNK.sub(" ", str(name).upper())).strip()
     return t or "UNMAPPED"

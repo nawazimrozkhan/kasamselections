@@ -52,7 +52,7 @@ def _txt(s: pd.Series, default: str, upper=False) -> pd.Series:
 def _item_rows(x, party: str, ctl):
     """Barcode-level frame -> only this party's rows, with the same text clean-up the analysis tables use
     (party upper-cased) and the page's sidebar filters applied."""
-    cols = ["DEPARTMENT", "STYLE CODE", "QTY", "VALUE"]
+    cols = ["BARCODE", "DEPARTMENT", "STYLE CODE", "QTY", "VALUE"]
     if x is None or x.empty or "PARTY" not in x.columns:
         return pd.DataFrame(columns=cols)
     x = x.assign(PARTY=core.clean_party(x["PARTY"]))
@@ -60,10 +60,30 @@ def _item_rows(x, party: str, ctl):
     if x.empty:
         return pd.DataFrame(columns=cols)
     return pd.DataFrame({
+        "BARCODE": x["BARCODE"].astype(str) if "BARCODE" in x.columns else "",
         "DEPARTMENT": _txt(x["DEPARTMENT"], "UNKNOWN"),
-        "STYLE CODE": _txt(x["STYLE CODE"], "(no style code)") if "STYLE CODE" in x.columns else "(no style code)",
+        "STYLE CODE": _txt(x["STYLE CODE"], NO_STYLE) if "STYLE CODE" in x.columns else NO_STYLE,
         "QTY": pd.to_numeric(x["QTY"], errors="coerce").fillna(0.0),
         "VALUE": pd.to_numeric(x["VALUE"], errors="coerce").fillna(0.0)})
+
+
+NO_STYLE = "(no style code)"
+
+
+def _fill_style(x: pd.DataFrame, *sources) -> pd.DataFrame:
+    """The dispatch (DCO) report has no style code, so take it from the same barcode in purchase /
+    stock / sale (first one that has it)."""
+    if x.empty:
+        return x
+    lookup = pd.concat([y[y["STYLE CODE"] != NO_STYLE][["BARCODE", "STYLE CODE"]]
+                        for y in sources if y is not None and not y.empty], ignore_index=True)
+    if lookup.empty:
+        return x
+    m = lookup.drop_duplicates("BARCODE").set_index("BARCODE")["STYLE CODE"]
+    fix = x["STYLE CODE"] == NO_STYLE
+    x = x.copy()
+    x.loc[fix, "STYLE CODE"] = x.loc[fix, "BARCODE"].map(m).fillna(NO_STYLE)
+    return x
 
 
 def _design_table(pur, disp, sold, stock) -> pd.DataFrame:
@@ -121,6 +141,8 @@ def _party_detail(party, row, cur, cur_disp, cur_sale, stock_f, ctl, pick, s, e,
     stk_i = _item_rows(da.items("SMR"), party, ctl)
     if all(x.empty for x in (pur_i, disp_i, sale_i, stk_i)):
         return st.info("No barcode-level rows for this party in this period.")
+    # dispatch has no style code of its own: look it up by barcode (purchase of ANY date, then stock, then sale)
+    disp_i = _fill_style(disp_i, _item_rows(da.items("GRC"), party, ctl), stk_i, sale_i)
     t = _design_table(pur_i, disp_i, sale_i, stk_i)
     c1, c2 = st.columns(2)
     dep_pick = c1.selectbox("Department", ["All"] + sorted(t["DEPARTMENT"].unique()), key="pur_pw_dep_pick")
