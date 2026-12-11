@@ -364,6 +364,27 @@ def weekday_table(df: pd.DataFrame) -> pd.DataFrame:
     return g[["WEEKDAY", "AVG_VALUE", "DAYS"]]
 
 
+# ── party-name clean-up ───────────────────────────────────────────────────────
+_PARTY_JUNK = re.compile(r"[.,]+")
+_PARTY_WS = re.compile(r"\s+")
+
+
+def party_key(name) -> str:
+    """One spelling per party: UPPER, '.' and ',' -> space, extra spaces collapsed.
+    'ABC PVT. LTD', 'ABC PVT.LTD' and 'abc  pvt ltd' all become 'ABC PVT LTD'."""
+    if name is None or name != name:
+        return "UNMAPPED"
+    t = _PARTY_WS.sub(" ", _PARTY_JUNK.sub(" ", str(name).upper())).strip()
+    return t or "UNMAPPED"
+
+
+def clean_party(series: pd.Series) -> pd.Series:
+    """party_key over a whole column (computed once per distinct value, so it stays fast)."""
+    obj = series.astype(object)
+    m = {v: party_key(v) for v in pd.unique(obj)}
+    return obj.map(m)
+
+
 # ── analysis tables -> page frames ────────────────────────────────────────────
 def _cats(f: pd.DataFrame, cols) -> pd.DataFrame:
     f = f.copy()
@@ -392,6 +413,7 @@ def frame_sale(a: pd.DataFrame, reg) -> pd.DataFrame:
         return a
     f = a.copy()
     f["STORE"] = canon_col(f.pop("SITE"), reg)
+    f["PARTY"] = clean_party(f["PARTY"])
     return _nums(_cats(f, _CAT), _NUM)
 
 
@@ -400,6 +422,7 @@ def frame_purchase(a: pd.DataFrame, reg) -> pd.DataFrame:
         return a
     f = a.copy()
     f["STORE"] = canon_col(f.pop("SITE"), reg)
+    f["PARTY"] = clean_party(f["PARTY"])
     return _nums(_cats(f, _CAT + ["RECEIVE_NO"]), _NUM)
 
 
@@ -430,6 +453,7 @@ def frame_dispatch(a: pd.DataFrame, reg) -> pd.DataFrame:
         return a
     f = a.merge(dispatch_pair_map(a, reg), on=["SITE", "REMARK"], how="left")
     f["ENTITY"] = canon_col(f["SITE"], reg)
+    f["PARTY"] = clean_party(f["PARTY"])
     f = f.drop(columns=["SITE", "REMARK"])
     return _nums(_cats(f, _CAT + ["STORE", "STATUS"]), _NUM)
 
@@ -439,6 +463,7 @@ def frame_stock(a: pd.DataFrame, reg) -> pd.DataFrame:
         return a
     f = a.copy()
     f["STORE"] = canon_col(f.pop("SITE"), reg)
+    f["PARTY"] = clean_party(f["PARTY"])
     return _nums(_cats(f, _CAT + ["AGE"]), _NUM + ["AGEQTY", "AGEDAYS"])
 
 
@@ -448,7 +473,7 @@ def items_sale(raw: pd.DataFrame, reg) -> pd.DataFrame:
         return raw
     f = pd.DataFrame({
         "DATE": raw["BILLDATE"].dt.normalize(), "STORE": canon_col(raw["SITENAME"].astype("string").str.strip(), reg),
-        "PARTY": raw["PARTY"], "DIVISION": raw["DIVISION"], "SECTION": raw["SECTION"], "DEPARTMENT": raw["DEPARTMENT"],
+        "PARTY": clean_party(raw["PARTY"]), "DIVISION": raw["DIVISION"], "SECTION": raw["SECTION"], "DEPARTMENT": raw["DEPARTMENT"],
         "BARCODE": raw["BARCODE"], "RSP": raw["RSP"], "QTY": raw["NETQTY"], "VALUE": raw["NETAMT"]})
     for c in ("STYLE CODE", "BRAND"):
         if c in raw.columns:
@@ -465,7 +490,7 @@ def items_purchase(raw: pd.DataFrame, reg) -> pd.DataFrame:
     f = pd.DataFrame({
         "DATE": raw["GOOD INWARD DATE"].dt.normalize(),
         "STORE": canon_col(raw["OWNER SITE NAME"].astype("string").str.strip(), reg),
-        "PARTY": raw["PARTY"], "DIVISION": raw["DIVISION"], "SECTION": raw["SECTION"],
+        "PARTY": clean_party(raw["PARTY"]), "DIVISION": raw["DIVISION"], "SECTION": raw["SECTION"],
         "DEPARTMENT": raw["DEPARTMENT"], "BARCODE": raw["BARCODE"], "QTY": qty, "VALUE": rate * qty})
     for c in ("STYLE CODE", "BRAND", "RECEIVE_NO"):
         if c in raw.columns:
@@ -489,7 +514,7 @@ def items_dispatch(raw: pd.DataFrame, reg, pair_map: pd.DataFrame = None) -> pd.
     key = pd.DataFrame({"SITE": site, "REMARK": rem}).merge(pairs, on=["SITE", "REMARK"], how="left")
     f = pd.DataFrame({
         "DATE": raw["DCO Date"].dt.normalize(), "STORE": key["STORE"].values, "BARCODE": raw["Barcode"],
-        "PARTY": raw["PARTY"], "DIVISION": raw["DIVISION"], "SECTION": raw["SECTION"], "DEPARTMENT": raw["DEPARTMENT"],
+        "PARTY": clean_party(raw["PARTY"]), "DIVISION": raw["DIVISION"], "SECTION": raw["SECTION"], "DEPARTMENT": raw["DEPARTMENT"],
         "QTY": raw["QTY"], "VALUE": raw["Rate"] * raw["QTY"]})
     if "DCO STATUS" in raw.columns:
         f["STATUS"] = raw["DCO STATUS"].values
@@ -503,7 +528,7 @@ def items_stock(raw: pd.DataFrame, reg) -> pd.DataFrame:
     if raw.empty:
         return raw
     f = pd.DataFrame({
-        "STORE": canon_col(raw["SITE NAME"].astype("string").str.strip(), reg), "PARTY": raw["PARTY"],
+        "STORE": canon_col(raw["SITE NAME"].astype("string").str.strip(), reg), "PARTY": clean_party(raw["PARTY"]),
         "DIVISION": raw["DIVISION"], "SECTION": raw["SECTION"], "DEPARTMENT": raw["DEPARTMENT"],
         "BARCODE": raw["BARCODE"], "MRP": raw["MRP"], "QTY": raw["CLOSING"],
         "VALUE": raw["COST PRICE"] * raw["CLOSING"]})

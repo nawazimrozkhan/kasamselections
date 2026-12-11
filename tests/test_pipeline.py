@@ -125,10 +125,11 @@ DSR_STORES = [f"{M}-KHAMMAM", f"{M}-HANAMKONDA", f"{K}-HANMAKONDA", f"{ONE}-HANA
               f"{K}- JAMMIKUNTA", "KASAM PULLAIAH WEDDING MALL.", "VARNAM."]
 SMR_STORES = [f"{M}-KHAMMAM", f"{M}-HANAMKONDA", f"{K}-HANMAKONDA", f"{ONE}-HANAMKONDA", f"{K}-PILERU",
               f"{K}- JAMMIKUNTA", "KASAM PULLAIAH WEDDING MALL/", "VARNAM/", "KASAM SELECTIONS - HO", f"{M} - HO"]
-PARTIES = ["M.G.CREATIONS", "OM CREATIONS", "BUCHA EXPORTS PVT LTD(PA PUSHPA)", "GAMMA TEX", "DELTA WEAR", "ZETA KIDS"]
+PARTIES_RAW = ["M.G.CREATIONS", "OM CREATIONS", "BUCHA EXPORTS PVT LTD(PA PUSHPA)", "GAMMA TEX", "DELTA WEAR", "ZETA KIDS"]
+PARTIES = [" ".join(p.replace(".", " ").split()) for p in PARTIES_RAW]   # same clean-up as core.party_key
 SECTIONS = {"BOYS": ["SHIRTS", "JEANS"], "GIRLS": ["FROCKS", "TOPS"], "INFANTS": ["ROMPERS"]}
 BARCODES = [f"89012345{i:05d}" for i in range(120)]
-BC_PARTY = {b: PARTIES[i % len(PARTIES)] for i, b in enumerate(BARCODES)}
+BC_PARTY = {b: PARTIES_RAW[i % len(PARTIES_RAW)] for i, b in enumerate(BARCODES)}
 BC_CAT = {b: (list(SECTIONS)[i % 3], SECTIONS[list(SECTIONS)[i % 3]][i % len(SECTIONS[list(SECTIONS)[i % 3]])]) for i, b in enumerate(BARCODES)}
 # (receiving HO in DCO Site Name, remark typed by hand, expected exact store)
 DCO_CASES = [
@@ -243,7 +244,7 @@ for rep, p in [("DSR", dsr_aug), ("GRC", grc_x), ("DCO", dco_x), ("SMR", smr_x)]
     check(err is None and len(df) > 0, f"{rep} validates ({0 if df is None else len(df):,} rows) err={err}")
     loaded[rep] = df
     if df is not None:
-        check("PARTY" in df.columns and df["PARTY"].isin(PARTIES).all(), f"{rep} party comes from SUB CATEGORY (not VENDOR / supplier)")
+        check("PARTY" in df.columns and df["PARTY"].isin(PARTIES_RAW).all(), f"{rep} party comes from SUB CATEGORY (not VENDOR / supplier)")
 check(loaded["DSR"]["PARTY"].str.contains("HO-HYD").sum() == 0, "DSR VENDOR (internal entity) is NOT used as party")
 check(not loaded["DSR"]["BARCODE"].str.contains(r"\.0$").any(), "mixed int/str barcodes unified")
 check(loaded["SMR"]["SNAPSHOT_DATE"].iloc[0] == pd.Timestamp("2026-09-29"), "SMR report date read from title row")

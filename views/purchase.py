@@ -55,7 +55,7 @@ def _item_rows(x, party: str, ctl):
     cols = ["DEPARTMENT", "STYLE CODE", "QTY", "VALUE"]
     if x is None or x.empty or "PARTY" not in x.columns:
         return pd.DataFrame(columns=cols)
-    x = x.assign(PARTY=_txt(x["PARTY"], "UNMAPPED", upper=True))
+    x = x.assign(PARTY=core.clean_party(x["PARTY"]))
     x = ctl.apply_to(x[x["PARTY"] == party])
     if x.empty:
         return pd.DataFrame(columns=cols)
