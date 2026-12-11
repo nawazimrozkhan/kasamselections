@@ -39,6 +39,7 @@ def _party_table(cur: pd.DataFrame, disp: pd.DataFrame, sold: pd.DataFrame, stoc
     g = g[(g[["P_QTY", "D_QTY", "S_QTY", "STOCK"]] != 0).any(axis=1)]
     denom = g["S_QTY"] + g["STOCK"]
     g["ST"] = (g["S_QTY"] / denom * 100).where(denom > 0)
+    g["SP"] = (g["S_QTY"] / g["P_QTY"] * 100).where(g["P_QTY"] > 0)
     return g.sort_values(["P_VAL", "S_VAL"], ascending=False).reset_index(drop=True)
 
 
@@ -100,6 +101,7 @@ def _design_table(pur, disp, sold, stock) -> pd.DataFrame:
     g = g[(g[["P_QTY", "D_QTY", "S_QTY", "STOCK"]] != 0).any(axis=1)]
     denom = g["S_QTY"] + g["STOCK"]
     g["ST"] = (g["S_QTY"] / denom * 100).where(denom > 0)
+    g["SP"] = (g["S_QTY"] / g["P_QTY"] * 100).where(g["P_QTY"] > 0)
     return g.sort_values(["P_VAL", "S_VAL"], ascending=False).reset_index(drop=True)
 
 
@@ -115,7 +117,7 @@ def _party_detail(party, row, cur, cur_disp, cur_sale, stock_f, ctl, pick, s, e,
     spacer(6)
     kpi_card("Stock left", fmt(row["STOCK_VAL"]), f'{fmt_qty(row["STOCK"])} units · at cost', "#c08a3e")
     spacer(6)
-    kpi_card("Sale %", fmt_pct(row["ST"]), "sold ÷ (sold + stock)", "#6b4c8a")
+    kpi_card("Sale %", fmt_pct(row["ST"]), f'sold ÷ (sold + stock) · sold ÷ purchased {fmt_pct(row["SP"])}', "#6b4c8a")
     spacer(8)
 
     # department-wise (fast: uses the small analysis tables)
@@ -124,25 +126,23 @@ def _party_detail(party, row, cur, cur_disp, cur_sale, stock_f, ctl, pick, s, e,
         ("#", "#", "rank"), ("Department", "DEPARTMENT", "text"),
         ("Purchase qty", "P_QTY", "qty"), ("Purchase value", "P_VAL", "money"),
         ("Dispatch qty", "D_QTY", "qty"), ("Sold qty", "S_QTY", "qty"), ("Net sale", "S_VAL", "money"),
-        ("Stock qty", "STOCK", "qty"), ("Stock at cost", "STOCK_VAL", "money"), ("Sale %", "ST", "pct")]))
+        ("Stock qty", "STOCK", "qty"), ("Stock at cost", "STOCK_VAL", "money"),
+        ("Sale %", "ST", "pct"), ("Sold ÷ Purch %", "SP", "pct")]))
     cm.export_buttons({"Departments": d}, f"party_{party[:25]}_departments", "pur_pw_dep")
     spacer(8)
 
-    # design / style code (barcode-level: only the months of the chosen period are read)
-    go = st.checkbox("Load design / style-code detail", value=(pick != "All time"), key=f"pur_pw_items_{pick}",
-                     help="Reads barcode-level purchase, dispatch, sale and stock. Faster with a short period.")
-    if pick == "All time":
-        st.caption("Tip: pick a date range — 'All time' reads every month of barcode-level data.")
-    if not go:
+    # design / style code: only when ticked (barcode-level, read month by month for this party only)
+    if not st.checkbox("Show design / style-code detail", value=False, key="pur_pw_design_go"):
         return st.caption("Tick the box to see department → design / style-code detail.")
-    pur_i = _item_rows(da.items("GRC", s, e), party, ctl)
-    disp_i = _item_rows(da.items("DCO", s, e), party, ctl)
-    sale_i = _item_rows(da.items("DSR", s, e), party, ctl)
-    stk_i = _item_rows(da.items("SMR"), party, ctl)
-    if all(x.empty for x in (pur_i, disp_i, sale_i, stk_i)):
-        return st.info("No barcode-level rows for this party in this period.")
-    # dispatch has no style code of its own: look it up by barcode (purchase of ANY date, then stock, then sale)
-    disp_i = _fill_style(disp_i, _item_rows(da.items("GRC"), party, ctl), stk_i, sale_i)
+    with st.spinner("Loading design / style-code details…"):
+        pur_i = _item_rows(da.items_party("GRC", party, s, e), party, ctl)
+        disp_i = _item_rows(da.items_party("DCO", party, s, e), party, ctl)
+        sale_i = _item_rows(da.items_party("DSR", party, s, e), party, ctl)
+        stk_i = _item_rows(da.items_party("SMR", party), party, ctl)
+        if all(x.empty for x in (pur_i, disp_i, sale_i, stk_i)):
+            return st.info("No barcode-level rows for this party in this period.")
+        # dispatch has no style code of its own: look it up by barcode (purchase of ANY date, then stock, then sale)
+        disp_i = _fill_style(disp_i, _item_rows(da.items_party("GRC", party), party, ctl), stk_i, sale_i)
     t = _design_table(pur_i, disp_i, sale_i, stk_i)
     c1, c2 = st.columns(2)
     dep_pick = c1.selectbox("Department", ["All"] + sorted(t["DEPARTMENT"].unique()), key="pur_pw_dep_pick")
@@ -156,8 +156,10 @@ def _party_detail(party, row, cur, cur_disp, cur_sale, stock_f, ctl, pick, s, e,
         ("#", "#", "rank"), ("Department", "DEPARTMENT", "text"), ("Style code", "STYLE CODE", "text"),
         ("Purchase qty", "P_QTY", "qty"), ("Purchase value", "P_VAL", "money"),
         ("Dispatch qty", "D_QTY", "qty"), ("Sold qty", "S_QTY", "qty"), ("Net sale", "S_VAL", "money"),
-        ("Stock qty", "STOCK", "qty"), ("Stock at cost", "STOCK_VAL", "money"), ("Sale %", "ST", "pct")]))
-    st.caption("Sale % = sold ÷ (sold + stock). Stock is today's snapshot, not limited to the period.")
+        ("Stock qty", "STOCK", "qty"), ("Stock at cost", "STOCK_VAL", "money"),
+        ("Sale %", "ST", "pct"), ("Sold ÷ Purch %", "SP", "pct")]))
+    st.caption("Sale % = sold ÷ (sold + stock) · Sold ÷ Purch % = sold qty ÷ purchased qty. "
+               "Stock is today's snapshot, not limited to the period.")
     cm.export_buttons({"Designs": t}, f"party_{party[:25]}_designs", "pur_pw_des")
 
 
@@ -237,6 +239,10 @@ def render():
                 kpi_card("Sold", fmt(g["S_VAL"].sum()), f'{fmt_qty(g["S_QTY"].sum())} units', "#008060")
                 spacer(6)
                 kpi_card("Stock left", fmt(g["STOCK_VAL"].sum()), f'{fmt_qty(g["STOCK"].sum())} units · at cost', "#c08a3e")
+                spacer(6)
+                tot_s, tot_k, tot_p = g["S_QTY"].sum(), g["STOCK"].sum(), g["P_QTY"].sum()
+                kpi_card("Overall sale %", fmt_pct(tot_s / (tot_s + tot_k) * 100 if tot_s + tot_k else None),
+                         f"sold ÷ (sold + stock) · sold ÷ purchased {fmt_pct(tot_s / tot_p * 100 if tot_p else None)}", "#6b4c8a")
                 spacer(8)
                 panel(f"{len(g)} parties", html_table(g, [
                     ("#", "#", "rank"), ("Party", "PARTY", "text"), ("Invoices", "INVOICES", "qty"),
@@ -244,10 +250,10 @@ def render():
                     ("Dispatch qty", "D_QTY", "qty"), ("Dispatch value", "D_VAL", "money"),
                     ("Sold qty", "S_QTY", "qty"), ("Net sale", "S_VAL", "money"),
                     ("Stock qty", "STOCK", "qty"), ("Stock at cost", "STOCK_VAL", "money"),
-                    ("Sell-thru %", "ST", "pct")]))
+                    ("Sale %", "ST", "pct"), ("Sold ÷ Purch %", "SP", "pct")]))
                 st.caption("Purchase = goods inward (GRC, at rate) · Dispatch = warehouse → stores (DCO, at rate) · "
                            "Sold = store sale (DSR, net) · Stock = current SMR stock at cost (a snapshot, not limited to the period) · "
-                           "Sell-thru = sold ÷ (sold + stock).")
+                           "Sale % = sold ÷ (sold + stock) · Sold ÷ Purch % = sold qty ÷ purchased qty.")
                 cm.export_buttons({"Party-wise": g}, "party_wise_report", "pur_pw")
 
     elif sel == "TOP VENDORS":

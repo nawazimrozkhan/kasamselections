@@ -126,6 +126,51 @@ def _items(report: str, start: str, end: str, v_report: str, v_dsr: str, v_smr: 
     return {"DSR": core.items_sale, "SMR": core.items_stock, "GRC": core.items_purchase}[report](raw, reg)
 
 
+@st.cache_data(ttl=900, max_entries=24, show_spinner=False)
+def _items_party(report: str, party: str, start: str, end: str,
+                 v_report: str, v_dsr: str, v_smr: str, v_grc: str) -> pd.DataFrame:
+    """Barcode-level rows of ONE party. Reads month by month and keeps only that party's rows
+    before moving on, so memory stays small even for 'All time'."""
+    reg = _registry(v_dsr, v_smr, v_grc)
+    dc = masterstore.REPORTS[report]["date_col"]
+    cols = list(ITEM_COLS[report]) + ([dc] if dc and dc not in ITEM_COLS[report] else [])
+    parts = masterstore.list_parts(report)
+    if dc and (start or end):
+        lo = pd.Timestamp(start).strftime("%Y-%m") if start else "0000"
+        hi = pd.Timestamp(end).strftime("%Y-%m") if end else "9999"
+        parts = [p for p in parts if lo <= p <= hi]
+    frames = []
+    for p in parts:
+        f = masterstore.read_part(report, p, columns=cols)
+        if f.empty:
+            continue
+        if dc and dc in f.columns:
+            m = pd.Series(True, index=f.index)
+            if start:
+                m &= f[dc] >= pd.Timestamp(start)
+            if end:
+                m &= f[dc] < pd.Timestamp(end).normalize() + pd.Timedelta(days=1)
+            f = f[m]
+        f = f[core.clean_party(f["PARTY"]) == party]
+        if not f.empty:
+            frames.append(f)
+    if not frames:
+        return pd.DataFrame()
+    raw = pd.concat(frames, ignore_index=True)
+    if report == "DCO":
+        return core.items_dispatch(raw, reg, _pair_map(v_report, v_dsr, v_smr, v_grc))
+    return {"DSR": core.items_sale, "SMR": core.items_stock, "GRC": core.items_purchase}[report](raw, reg)
+
+
+def items_party(report: str, party: str, start=None, end=None) -> pd.DataFrame:
+    """items() for a single party (party spelled as core.party_key gives it). Light on memory."""
+    v = versions()
+    df = _items_party(report, party, "" if start is None else pd.Timestamp(start).strftime("%Y-%m-%d"),
+                      "" if end is None else pd.Timestamp(end).strftime("%Y-%m-%d"),
+                      v[report], v["DSR"], v["SMR"], v["GRC"])
+    return df if report == "GRC" else scope_df(df)
+
+
 def items(report: str, start=None, end=None) -> pd.DataFrame:
     v = versions()
     df = _items(report, "" if start is None else pd.Timestamp(start).strftime("%Y-%m-%d"),
@@ -136,5 +181,5 @@ def items(report: str, start=None, end=None) -> pd.DataFrame:
 
 def clear_caches():
     status.clear()
-    for f in (_analysis, _registry, _frame, _pair_map, _items):
+    for f in (_analysis, _registry, _frame, _pair_map, _items, _items_party):
         f.clear()
