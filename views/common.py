@@ -159,7 +159,10 @@ def _overview_body(ov: dict, title: str, trend_kind: str, *, entity_col: str, en
     panel("Trend", "")
     trend_chart(cur, trend_kind)
     export_buttons(_overview_sheets(cur, entity_col, entity_label),
-                   f"{key}_{ov['start']:%Y%m%d}_{ov['end']:%Y%m%d}", f"{key}_exp")
+                   f"{key}_{ov['start']:%Y%m%d}_{ov['end']:%Y%m%d}", f"{key}_exp",
+                   title=f"{title} Report",
+                   subtitle=f"{ov['start']:%d %b %Y} to {ov['end']:%d %b %Y}",
+                   names={"VALUE": value_label, "QTY": qty_label})
     return cur
 
 
@@ -249,18 +252,23 @@ def _xlsx_bytes(sheets: dict) -> bytes:
     return buf.getvalue()
 
 
-def export_buttons(sheets: dict, basename: str, key: str):
-    """CSV (first sheet) + Excel (every sheet) download buttons."""
+def export_buttons(sheets: dict, basename: str, key: str, title: str = None,
+                   subtitle: str = "", names: dict = None):
+    """CSV (first sheet) + Excel (every sheet) + PDF (every sheet) download buttons."""
     clean = {k: _plain(v) for k, v in sheets.items() if v is not None and not v.empty}
     if not clean:
         return
     first = next(iter(clean.values()))
-    c1, c2, _ = st.columns([1, 1, 3])
+    c1, c2, c3, _ = st.columns([1, 1, 1, 2])
     c1.download_button("Download CSV", first.to_csv(index=False).encode(), f"{basename}.csv",
                        "text/csv", key=f"{key}_csv")
-    c2.download_button("Download Excel", _xlsx_bytes(clean), f"{basename}.xlsx",
-                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                       key=f"{key}_xlsx")
+    if sum(len(v) for v in clean.values()) <= 50000:
+        c2.download_button("Download Excel", _xlsx_bytes(clean), f"{basename}.xlsx",
+                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           key=f"{key}_xlsx")
+    c3.download_button("Download PDF", sheets_to_pdf(clean, title or basename.replace("_", " ").title(),
+                                     subtitle or f"Generated: {pd.Timestamp.now():%d %b %Y}", names),
+                       f"{basename}.pdf", "application/pdf", key=f"{key}_pdf")
 
 
 def _overview_sheets(cur: pd.DataFrame, entity_col: str, entity_label: str) -> dict:
@@ -312,14 +320,8 @@ def festival_overview(df: pd.DataFrame, key: str, *, entity_col: str, entity_lab
     spacer(8)
     sheets = _overview_sheets(cur, entity_col, entity_label)
     sheets.pop("By Date", None)
-    st.download_button(
-        "📄 Export to PDF",
-        data=sheets_to_pdf({k: _plain(v) for k, v in sheets.items()},
-                           f"{name} {year} - Festival Report",
-                           f"{s:%d %b %Y} to {e:%d %b %Y}",
-                           names={"VALUE": value_label, "QTY": qty_label}),
-        file_name=f"{key}_{name}_{year}.pdf",
-        mime="application/pdf",
-        key=f"{key}_fest_pdf",
-    )
+    export_buttons(sheets, f"{key}_{name}_{year}", f"{key}_fest_exp",
+                   title=f"{name} {year} - Festival Report",
+                   subtitle=f"{s:%d %b %Y} to {e:%d %b %Y}",
+                   names={"VALUE": value_label, "QTY": qty_label})
     return cur

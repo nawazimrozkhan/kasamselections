@@ -10,6 +10,13 @@ VALUE_LABEL, QTY_LABEL = "Net sale", "Units sold"
 TABS = ["DAILY", "WTD", "MTD", "YTD", "MONTH", "RANGE", "FESTIVAL", "STORE-WISE", "MATRIX", "TRENDS", "ITEMS"]
 
 
+def export(sheets, title, subtitle, filename, key):
+    """CSV + Excel + PDF buttons."""
+    names = {"VALUE": VALUE_LABEL, "QTY": QTY_LABEL, "LY_VAL": "LY sale",
+             "GROWTH": "Growth vs LY", "AVG_VALUE": "Average / day"}
+    cm.export_buttons(sheets, filename, key, title=title, subtitle=subtitle, names=names)
+
+
 def render():
     ph("SALE", "Store sale (DSR) — division / section / department / party, exact store names", "03")
     dsr = da.sale()
@@ -54,8 +61,8 @@ def render():
                 ("Net sale", "VALUE", "money"), ("Share", "SHARE", "share"),
                 ("LY sale", "LY_VAL", "money"), ("Growth vs LY", "GROWTH", "pct")]
         panel(f"{len(m)} stores · {s:%d %b} – {e:%d %b %Y}", html_table(m, cols))
-        st.download_button("Download store-wise (CSV)", m.drop(columns=["SHARE"]).to_csv(index=False).encode(),
-                           "store_wise_sale.csv", "text/csv")
+        export({"Store-wise": m[["STORE", "QTY", "VALUE", "SHARE", "LY_VAL", "GROWTH"]]},
+                   "Store-wise Sale", f"{s:%d %b %Y} to {e:%d %b %Y}", "store_wise_sale", "sal_sw_pdf")
 
     elif sel == "MATRIX":
         ph("STORE × CATEGORY MATRIX", "which store sells what — darker green = bigger", "")
@@ -70,7 +77,8 @@ def render():
             pv = core.pivot_matrix(cur, "STORE", dim, metric, max_cols=15)
             pv.index = pv.index.astype(str)
             panel(f"{len(pv)} stores × top {pv.shape[1] - 1} {dim.lower()}s", heat_table(pv, money=(metric == "VALUE")))
-            st.download_button("Download matrix (CSV)", pv.to_csv().encode(), "store_matrix.csv", "text/csv")
+            export({f"Store x {dim.title()}": pv.rename_axis("STORE").reset_index()},
+                       "Store x Category Matrix", f"{pick} | {metric}", "store_matrix", "sal_mx_pdf")
 
     elif sel == "TRENDS":
         ph("TRENDS", "daily sale with 7-day average, and which weekday sells most", "")
@@ -94,6 +102,9 @@ def render():
                                                          ("Average / day", "AVG_VALUE", "money" if metric == "VALUE" else "qty"),
                                                          ("Days counted", "DAYS", "qty"), ("Share", "SHARE", "share")],
                                                    max_height=False))
+            export({"Average per weekday": w[["WEEKDAY", "AVG_VALUE", "DAYS", "SHARE"]],
+                        "Daily": daily.rename_axis("DATE").reset_index()},
+                       "Sale Trends", f"{d_from:%d %b %Y} to {d_to:%d %b %Y}", "sale_trends", "sal_tr_pdf")
 
     elif sel == "ITEMS":
         ph("ITEMS", "barcode / style / brand — reads barcode-level data for the dates chosen", "")
@@ -131,4 +142,7 @@ def render():
                 cols.append((lab, c, "text"))
         cols += [("RSP", "RSP", "money"), ("Units", "QTY", "qty"), ("Net sale", "VALUE", "money")]
         panel("Items", html_table(g.head(500), cols))
-        st.download_button("Download items (CSV)", g.to_csv(index=False).encode(), "items_sale.csv", "text/csv")
+        pdf_cols = [c for _, c in cols]
+        export({"Items": g[pdf_cols]},
+                   "Item-wise Sale", f"{d_from:%d %b %Y} to {d_to:%d %b %Y} | {st_pick}",
+                   "items_sale", "sal_it_pdf")

@@ -281,3 +281,7 @@ def render():
                       html_table(core.with_share(tops), [("#", "#", "rank"), ("Party", "PARTY", "text"),
                                                          ("Sold qty", "QTY", "qty"), ("Sale value", "VALUE", "money"),
                                                          ("Share", "SHARE", "share")], max_height=False))
+        vendors = {"By purchase value": core.with_share(core.group_totals(cur, "PARTY").head(k))}
+        if cur_sale is not None and not cur_sale.empty and "PARTY" in cur_sale.columns:
+            vendors["By sale contribution"] = core.with_share(core.group_totals(cur_sale, "PARTY").head(k))
+        cm.export_buttons(vendors, f"top_vendors_{pick.lower().replace(' ', '_')}", "pur_tv_exp")

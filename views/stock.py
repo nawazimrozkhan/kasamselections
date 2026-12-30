@@ -125,6 +125,11 @@ def render():
             ("Qty", "QTY", "qty"), ("Value at cost", "VALUE", "money"), ("Share", "SHARE", "share")]))
         spacer(8)
         cm.category_panels(df)
+        sheets = {"Stock by site": g[["STORE", "TYPE", "QTY", "VALUE", "SHARE"]]}
+        for c in core.CATEGORY_COLS:
+            if c in df.columns:
+                sheets[f"By {c.title()}"] = core.with_share(core.group_totals(df, c))
+        cm.export_buttons(sheets, "stock_overview", "stk_ov")
 
     elif sel in ("FAST MOVING", "SLOW MOVING", "DEAD STOCK"):
         ph(sel, "stock now vs sold in the window · sell-through = sold ÷ (sold + stock) · cover = days of stock at current sale rate", "")
@@ -265,10 +270,11 @@ def render():
                 pv = pv[pv["TOTAL"] != 0].sort_values("TOTAL", ascending=False)
                 st.markdown(f"**Stores with {label}** — {len(pv)} stores")
                 st.markdown(heat_table(_with_total(pv), money=False), unsafe_allow_html=True)
+                cm.export_buttons({"Stores": pv.reset_index()}, f"party_stock_stores_{i}", f"stk_pw_exp{i}",
+                                  title=f"{party} - Stock by store", subtitle=label)
         g_all = core.with_share(core.group_totals(df, "PARTY"))
         g_all["PARTY"] = g_all["PARTY"].astype(str)
-        st.download_button("Download party stock (CSV)", g_all.drop(columns=["SHARE"]).to_csv(index=False).encode(),
-                           "party_stock.csv", "text/csv")
+        cm.export_buttons({"Party stock": g_all}, "party_stock", "stk_pty")
 
     elif sel == "AGEING":
         ph("STOCK AGEING", "days since last inward (older = slower)", "")
@@ -288,6 +294,9 @@ def render():
         pv = pv[[c for c in AGE_ORDER if c in pv.columns]]
         pv["TOTAL"] = pv.sum(axis=1)
         panel(f"Top 15 {by.lower()}s — stock qty by age", heat_table(pv.sort_values("TOTAL", ascending=False), money=False))
+        cm.export_buttons({"Age buckets": t.drop(columns=["o"]),
+                           f"Top 15 {by.lower()}s by age": pv.sort_values("TOTAL", ascending=False).reset_index()},
+                          "stock_ageing", "stk_age_exp")
 
     elif sel == "ITEMS":
         ph("ITEMS", "barcode / style / brand search (reads the current stock snapshot)", "")
@@ -321,4 +330,5 @@ def render():
                 cols.append((lab, c, "text"))
         cols += [("MRP", "MRP", "money"), ("Stock qty", "QTY", "qty"), ("Value at cost", "VALUE", "money")]
         panel("Items", html_table(g.head(500), cols))
-        st.download_button("Download items (CSV)", g.to_csv(index=False).encode(), "items_stock.csv", "text/csv")
+        cm.export_buttons({"Items": g[[c for _, c in cols]]}, "items_stock", "stk_it_exp",
+                          title="Item-wise Stock", subtitle=st_pick)
