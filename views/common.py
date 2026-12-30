@@ -10,6 +10,7 @@ import streamlit as st
 import config
 import core
 from ui import (R, spacer, ph, panel, html_table, kpi_card, kpi_growth_html, fmt, fmt_qty, esc)
+from pdf_export import sheets_to_pdf
 
 
 @dataclass
@@ -308,4 +309,17 @@ def festival_overview(df: pd.DataFrame, key: str, *, entity_col: str, entity_lab
     top_bottom_panels(cur, entity_col, entity_label, n)
     spacer(8)
     category_panels(cur)
+    spacer(8)
+    sheets = _overview_sheets(cur, entity_col, entity_label)
+    sheets.pop("By Date", None)
+    st.download_button(
+        "📄 Export to PDF",
+        data=sheets_to_pdf({k: _plain(v) for k, v in sheets.items()},
+                           f"{name} {year} - Festival Report",
+                           f"{s:%d %b %Y} to {e:%d %b %Y}",
+                           names={"VALUE": value_label, "QTY": qty_label}),
+        file_name=f"{key}_{name}_{year}.pdf",
+        mime="application/pdf",
+        key=f"{key}_fest_pdf",
+    )
     return cur
